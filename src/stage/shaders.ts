@@ -131,9 +131,12 @@ void main() {
     cavity = 1.0 - 0.86 * max(cut, sipe * 0.55);
     rough = 0.82;
   } else if (uKind == 3) {
-    float r = length(vUv);
-    vec3 tex = texture(uPhoto, vUv * uPhotoMap.x + 0.5).rgb;
-    base = mix(uBase, tex, uPhotoMap.w);
+    // Alpha trägt den Metallanteil: 1 = Lack, 0 = blankes Metall
+    vec4 tex = texture(uPhoto, vUv * uPhotoMap.x + 0.5);
+    base = mix(uBase, tex.rgb, uPhotoMap.w);
+    metal = mix(uMetal, 1.0 - tex.a, uPhotoMap.w);
+    rough = mix(uRough, 0.36, metal);
+    coat = uCoat * (1.0 - 0.6 * metal);
   } else if (uKind == 4) {
     float r = length(vObj.xy);
     float ring = hash(vec2(floor(r * 1.7), 3.0));

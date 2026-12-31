@@ -197,7 +197,7 @@ export class PhotoStage {
   constructor(
     private gl: THREE.WebGLRenderer,
     readonly info: PhotoInfo,
-    readonly ref: PhotoReference,
+    private reference: PhotoReference,
     plate: THREE.Texture,
     body: THREE.Texture,
     private o: PhotoStageOptions = {},
@@ -292,6 +292,17 @@ export class PhotoStage {
     front.material.uniforms.uFront!.value = 1;
     back.visible = front.visible = false;
     return { axle, u, shot, wheel: null, occluders: [], crop, back, front, key: "", occKey: "", ready: false };
+  }
+
+  /** Höhen, die der Wagen auf dem Foto hat; daraus folgt, wie weit die Karosserie wandert. */
+  get ref(): PhotoReference {
+    return this.reference;
+  }
+  setReference(r: PhotoReference) {
+    if (r.heightFront === this.reference.heightFront && r.heightRear === this.reference.heightRear) return;
+    this.reference = r;
+    for (const a of AXLES) this.layers[a].occKey = "";
+    if (this.state) this.setState(this.state);
   }
 
   setCap(t: THREE.Texture | null) {

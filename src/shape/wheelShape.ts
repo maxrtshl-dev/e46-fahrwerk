@@ -397,14 +397,18 @@ export interface RimSpec {
   lipDepth?: number;
 }
 
-/** Gewölbte Lippe mit Schulter, dahinter der Absatz zum Stern in Tiefe d. */
+/**
+ * Stufenlippe: gerolltes Horn, dahinter die Hohlkehle bis unter die Wulstauflage und von dort
+ * fast zylindrisch nach hinten zum Stern in Tiefe d. Der Wulst sitzt 17,3 mm unter der Hornkante,
+ * deshalb läuft die sichtbare Wand rund 23 mm darunter.
+ */
 function deepLip(d: number): [number, number][] {
-  const D = Math.max(9, d);
-  const wall = Math.max(0, D - 12);
+  const D = Math.max(16, d);
+  const wall = Math.max(0, D - 16);
   return [
-    [0, 0.4], [-0.3, -1.4], [-1.3, -2.9], [-2.9, -3.6], [-4.8, -3.3], [-6.4, -2], [-7.4, 0.4], [-7.9, 4],
-    ...(wall > 4 ? ([[-8.3 - wall * 0.012, 4 + wall * 0.5], [-8.7 - wall * 0.03, 4 + wall]] as [number, number][]) : []),
-    [-10.2 - wall * 0.03, D - 3.4], [-13.5 - wall * 0.03, D], [-19, D + 1.4], [-25, D + 2.4], [-31, D + 6], [-36, D + 14], [-39, D + 24],
+    [0, 0.4], [-0.3, -1.2], [-1.2, -2.6], [-2.8, -3.2], [-4.8, -2.9], [-7.4, -1.7], [-10.6, 0.2], [-14, 2.6], [-17.2, 5.6], [-19.8, 9.2], [-21.4, 13],
+    ...(wall > 4 ? ([[-22.2 - wall * 0.012, 13 + wall * 0.5], [-22.7 - wall * 0.03, 13 + wall]] as [number, number][]) : []),
+    [-24 - wall * 0.03, D - 1.2], [-27 - wall * 0.03, D + 0.6], [-31, D + 2.2], [-35, D + 6], [-38, D + 14], [-40, D + 24],
   ];
 }
 
@@ -471,7 +475,7 @@ export interface RimMeshes {
 export function rimMeshes(s: RimSpec, segments = 180): RimMeshes {
   const prof = refine(rimProfile(s), 4);
   const R = flangeRadius(s.inch);
-  const cut = prof.findIndex((p) => p.r < R - (s.lip === "deep" ? 18.5 : s.lip === "flush" ? 11 : 20.8));
+  const cut = prof.findIndex((p) => p.r < R - (s.lip === "deep" ? 25.5 : s.lip === "flush" ? 11 : 20.8));
   const behind: ProfilePoint[] = [
     { r: R - 17, z: -FLANGE_TOP - 0.5 },
     { r: R - 9, z: -FLANGE_TOP },

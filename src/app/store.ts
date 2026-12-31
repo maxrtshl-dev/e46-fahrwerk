@@ -165,7 +165,14 @@ export const useSetup = create<Store>()(
           return v ? { ...v.setup, bump: 0, roll: 0 } : {};
         }),
       dropVariant: (id) => set((st) => ({ variants: st.variants.filter((v) => v.id !== id) })),
-      reset: () => set({ ...variantSetup(initialSetup), bump: 0, roll: 0 }),
+      reset: () =>
+        set((st) => ({
+          ...variantSetup(initialSetup),
+          heightFront: st.overrides["vehicle.currentHeightFront"]?.value ?? initialSetup.heightFront,
+          heightRear: st.overrides["vehicle.currentHeightRear"]?.value ?? initialSetup.heightRear,
+          bump: 0,
+          roll: 0,
+        })),
     }),
     {
       name: "e46-fahrwerk-setup",
@@ -213,6 +220,9 @@ export function useData(): E46Data {
         /* Pfad gibt es in dieser Datenversion nicht mehr */
       }
     }
-    return applyOverrides(baseData, valid);
+    const d = applyOverrides(baseData, valid);
+    // Der Ist-Zustand folgt der eigenen Messung
+    const v = d.vehicle;
+    return { ...d, presets: d.presets.map((p) => (p.name === "Ist-Zustand" ? { ...p, front: v.currentHeightFront.value ?? p.front, rear: v.currentHeightRear.value ?? p.rear } : p)) };
   }, [overrides]);
 }

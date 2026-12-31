@@ -14,7 +14,7 @@ import { VariantsPanel } from "../ui/panels/VariantsPanel";
 import { WheelPanel } from "../ui/panels/WheelPanel";
 import type { TechView } from "../ui/Technik";
 import { computeAll, useComputed } from "./compute";
-import { camber, stageState } from "./stageState";
+import { camber, stageState, type AxleKey } from "./stageState";
 import { baseData, initialSetup, useData, useSetup } from "./store";
 import { findings, headline } from "./verdict";
 
@@ -54,6 +54,7 @@ export function App() {
   const [live, setLive] = useState(false);
   const [focus, setFocus] = useState<Focus>("auto");
   const [dims, setDims] = useState(true);
+  const [tireAxle, setTireAxle] = useState<AxleKey>("front");
   const [menu, setMenu] = useState<"ansicht" | "mehr" | null>(null);
   const [tech, setTech] = useState<TechView | null>(null);
   const [noPhoto, setNoPhoto] = useState(false);
@@ -66,6 +67,8 @@ export function App() {
   }, []);
 
   const state = useMemo(() => stageState(d, s, c), [d, s, c]);
+  const [refF, refR] = [d.vehicle.currentHeightFront.value, d.vehicle.currentHeightRear.value];
+  const reference = useMemo(() => (refF && refR ? { heightFront: refF, heightRear: refR } : null), [refF, refR]);
   const list = useMemo(() => findings(d, s, c), [d, s, c]);
   const head = headline(list);
   const shown: Page = page ?? "hoehe";
@@ -79,6 +82,9 @@ export function App() {
       setPage(null);
       return;
     }
+    // Im Reifen-Blatt zählt die Flanke: Rad groß zeigen, danach wieder das ganze Auto
+    if (p === "reifen") setFocus(tireAxle);
+    else if (shown === "reifen") setFocus("auto");
     setPage(p);
     setLarge(false);
   };
@@ -125,7 +131,17 @@ export function App() {
     <>
       {shown === "hoehe" && <HeightPanel d={d} c={c} onLive={setLive} />}
       {shown === "felge" && <WheelPanel d={d} />}
-      {shown === "reifen" && <TirePanel />}
+      {shown === "reifen" && (
+        <TirePanel
+          state={state}
+          ghost={mounted}
+          axle={tireAxle}
+          onAxle={(a) => {
+            setTireAxle(a);
+            setFocus(a);
+          }}
+        />
+      )}
       {shown === "sturz" && <CamberPanel d={d} c={c} state={state} ghost={mounted} onLive={setLive} />}
       {shown === "pruefen" && <CheckPanel d={d} c={c} state={state} ghost={mounted} onTech={() => setTech("achsen")} />}
       {shown === "varianten" && <VariantsPanel />}
@@ -137,7 +153,7 @@ export function App() {
   return (
     <div className={wide ? "app is-wide" : "app"}>
       <h1 className="sr-only">E46 Fahrwerk</h1>
-      <Stage ref={stage} photo="seite" state={state} live={live} focus={focus} insets={insets} tags={tags} dims={dims && shown === "hoehe"} onFocus={setFocus} onMissing={onMissing} />
+      <Stage ref={stage} photo="seite" reference={reference} state={state} live={live} focus={focus} insets={insets} tags={tags} dims={dims && shown === "hoehe"} onFocus={setFocus} onMissing={onMissing} />
       {noPhoto && (
         <div className="no-photo">
           <p>Hier steht dein E46, sobald ein Fotopaket geladen ist.</p>

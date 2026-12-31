@@ -1,29 +1,69 @@
 // Querschnitt von Reifen und Felge aus der gerechneten Form – maßstäblich, keine Skizze.
-import { useMemo } from "react";
-import { section, type TireShape } from "../shape/tireShape";
+// Gezeigt wird der obere Schnitt: Flanke, Wulst im Horn, Gürtel und die Breiten dazu.
+import { useId, useMemo } from "react";
+import type { StageWheel } from "../stage/photoStage";
+import { tireShape } from "../shape/tireShape";
+import { rimPaths, tirePaths } from "./sectionPaths";
+import { de } from "./kit/controls";
 
-export function TireSection({ shape, rimJ, deflection, camberDeg }: { shape: TireShape; rimJ: number; deflection: number; camberDeg: number }) {
-  const d = useMemo(() => {
-    const path = (defl: number) =>
-      section(shape, defl)
-        .map((p, i) => `${i ? "L" : "M"}${p.a.toFixed(1)} ${(-p.r).toFixed(1)}`)
-        .join("");
-    return { free: path(0), load: path(Math.max(0, deflection)) };
-  }, [shape, deflection]);
-  const R = shape.outerRadius;
-  const f = shape.flange;
-  const half = (rimJ * 25.4) / 2;
-  const w = Math.max(shape.sectionWidth, rimJ * 25.4 + 22) / 2 + 14;
-  const top = R + 8;
-  const h = R - f + 62;
-  // Felgenhorn mit Schulter: Maulweite innen, 11 mm Horn, Bett zur Mitte
-  const horn = (k: 1 | -1) =>
-    `M${k * half} ${-(f - 17.3)}C${k * half} ${-(f - 6)} ${k * (half + 1.5)} ${-f} ${k * (half + 7)} ${-f}C${k * (half + 11)} ${-f} ${k * (half + 11.5)} ${-(f - 5)} ${k * (half + 9)} ${-(f - 7)}L${k * (half + 6.5)} ${-(f - 9)}L${k * (half + 6)} ${-(f - 24)}L${k * (half - 26)} ${-(f - 27)}L${k * (half - 38)} ${-(f - 44)}L0 ${-(f - 46)}L0 ${-(f - 39)}L${k * (half - 41)} ${-(f - 37)}L${k * (half - 29)} ${-(f - 20)}Z`;
+export function TireSection({ wheel, ghost, width }: { wheel: StageWheel; ghost?: StageWheel | null; width: number }) {
+  const id = useId().replace(/:/g, "");
+  const key = JSON.stringify([wheel.design, wheel.tire, wheel.et]);
+  const gKey = ghost ? JSON.stringify(ghost.tire) : "";
+  const s = useMemo(() => {
+    const shape = tireShape(wheel.tire);
+    return { shape, t: tirePaths(shape, 0, 1), r: rimPaths(wheel.design, wheel.tire.rimInch, wheel.tire.rimJ, wheel.et, 1) };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  const g = useMemo(
+    () => (ghost && gKey !== JSON.stringify(wheel.tire) ? tirePaths(tireShape(ghost.tire), 0, 1).outline : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [gKey, key],
+  );
+  const R = s.shape.outerRadius;
+  const f = s.shape.flange;
+  const half = Math.max(s.shape.sectionWidth, wheel.tire.rimJ * 25.4 + 22, 250) / 2 + 12;
+  // breiteste Stelle der Flanke für die Maßlinie
+  const wide = s.shape.wall.reduce((a, b) => (b[0] > a[0] ? b : a));
+  const w = s.shape.sectionWidth / 2;
+  const top = R + 44;
+  const h = R - f + 122;
   return (
-    <svg className="section" viewBox={`${-w} ${-top} ${2 * w} ${h}`} role="img" aria-label="Querschnitt des Reifens auf der Felge" style={{ transform: `rotate(${camberDeg}deg)` }}>
-      <path className="section-tire" d={d.free} />
-      <path className="section-rim" d={horn(1)} />
-      <path className="section-rim" d={horn(-1)} />
+    <svg className="section" viewBox={`${-half} ${-top} ${2 * half} ${h}`} role="img" aria-label={`Querschnitt: Reifen ${de(width)} mm breit auf ${de(wheel.tire.rimJ, 1)} Zoll Felge`}>
+      <defs>
+        <linearGradient id={`${id}d`} x1="0" x2="1" y1="0" y2="0">
+          <stop offset="0" stopColor="#878c93" />
+          <stop offset="1" stopColor="#d3d7dc" />
+        </linearGradient>
+        <linearGradient id={`${id}g`} x1="0" x2="0" y1="0" y2="1">
+          <stop offset="0" stopColor="#4a4b50" />
+          <stop offset="1" stopColor="#2b2c2f" />
+        </linearGradient>
+        <clipPath id={`${id}c`}>
+          <rect x={-half} y={-top} width={2 * half} height={h} />
+        </clipPath>
+      </defs>
+      <g clipPath={`url(#${id}c)`}>
+        <path className="sec-rubber" d={s.t.rubber} style={{ fill: `url(#${id}g)` }} />
+        <path className="sec-belt" d={s.t.belts} />
+        {s.t.beads.map((b, i) => (
+          <circle key={i} className="sec-bead" cx={b[0]} cy={b[1]} r={4} />
+        ))}
+        <path d={s.r.disc} fill={`url(#${id}d)`} />
+        <path className="sec-bed" d={s.r.bed} />
+        {g && (
+          <g className="sec-ghost">
+            <path d={g} />
+          </g>
+        )}
+      </g>
+      <g className="sec-measure">
+        <path d={`M${-w} ${-R - 6}V${-top + 20}M${w} ${-R - 6}V${-top + 20}M${-w} ${-top + 26}H${w}`} />
+        <path className="is-faint" d={`M${-w} ${-wide[1]}V${-R - 6}M${w} ${-wide[1]}V${-R - 6}`} />
+        <text x={0} y={-top + 17} textAnchor="middle">
+          {de(width)} mm
+        </text>
+      </g>
     </svg>
   );
 }

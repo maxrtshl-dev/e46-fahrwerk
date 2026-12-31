@@ -1,8 +1,9 @@
 import type { Computed } from "../../app/compute";
-import { useSetup } from "../../app/store";
+import { baseData, measuredVal, useSetup } from "../../app/store";
 import type { E46Data } from "../../core/data";
 import { req } from "../../core/data";
 import { Chips, de, Disclosure, Group, Slider, Stepper } from "../kit/controls";
+import { NumField } from "../NumField";
 
 const NAMES: Record<string, string> = { "Ist-Zustand": "Ist", "Serie Sportfahrwerk": "Sportfahrwerk", "K · Keil": "Keil", "Bruder (eingetragen)": "Bruder" };
 
@@ -65,8 +66,35 @@ export function HeightPanel({ d, c, onLive }: { d: E46Data; c: Computed; onLive:
           <PerchRow name="Hinten" p={c.perch.rear} range={[d.limits.perchRangeRearMin.value, d.limits.perchRangeRearMax.value]} />
         </Group>
       </Disclosure>
+      <Today d={d} />
       <p className="foot">Gemessen wird von der Radmitte senkrecht bis zur Radlaufkante, auf ebenem Boden mit vollem Fülldruck.</p>
     </>
+  );
+}
+
+/** Höhe, wie der Wagen heute steht: aus dem Foto geschätzt oder selbst gemessen. */
+function Today({ d }: { d: E46Data }) {
+  const s = useSetup();
+  const v = { front: d.vehicle.currentHeightFront, rear: d.vehicle.currentHeightRear };
+  const own = v.front.confidence === "gemessen" && v.rear.confidence === "gemessen";
+  const store = (a: "front" | "rear", x: number | null) => {
+    if (x !== null && (x < 250 || x > 420)) return; // beim Tippen entstehen Zwischenstände
+    const key = a === "front" ? ("currentHeightFront" as const) : ("currentHeightRear" as const);
+    const base = baseData.vehicle[key];
+    s.setOverride(`vehicle.${key}`, x === null ? null : measuredVal(base, x));
+    if (s.preset === "Ist-Zustand") s.set({ [a === "front" ? "heightFront" : "heightRear"]: x ?? base.value, preset: s.preset });
+  };
+  return (
+    <Disclosure title="Wie er heute steht" value={own ? "gemessen" : "aus dem Foto, ±5 mm"}>
+      <p>{own ? "Deine Messung. Sie ist der Bezug für das Bild und die Vorlage „Ist“." : "Aus deinen Fotos vermessen. Trag hier dein Zollstockmaß ein, dann stimmen Bild und Rechnung auf den Millimeter."}</p>
+      {(["front", "rear"] as const).map((a) => (
+        <label key={a} className="measure-row">
+          <span>{a === "front" ? "Vorn" : "Hinten"}</span>
+          <NumField id={`ist-${a}`} value={v[a].confidence === "gemessen" ? v[a].value : null} allowEmpty placeholder={de(v[a].value ?? 0)} onChange={(x) => store(a, x)} />
+          <span>mm</span>
+        </label>
+      ))}
+    </Disclosure>
   );
 }
 

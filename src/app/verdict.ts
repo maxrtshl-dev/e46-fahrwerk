@@ -17,6 +17,8 @@ export interface Finding {
   value: string;
   /** Ein bis zwei Sätze Erklärung. */
   detail: string;
+  /** Wie weit daneben, in mm: Reihenfolge bei gleicher Ampel. */
+  weight?: number;
 }
 
 const NAME: Record<AxleKey, string> = { front: "Vorn", rear: "Hinten" };
@@ -47,7 +49,7 @@ function height(axle: AxleKey, value: number | null, min: number): Finding {
   if (value === null) return { ...base, level: "unbekannt", title: `Höhe ${NAME[axle].toLowerCase()} fehlt`, value: "–", detail: "Radmitte bis Radlaufkante messen und eintragen." };
   const d = value - min;
   if (d < 0)
-    return { ...base, level: "rot", title: `${NAME[axle]} ${mm(-d)} zu tief`, value: mm(value), detail: `Das Teilegutachten des Fahrwerks verlangt mindestens ${min} mm von der Radmitte bis zur Radlaufkante. So ist die Höhe nicht eintragbar.` };
+    return { ...base, level: "rot", weight: -d, title: `${NAME[axle]} ${mm(-d)} zu tief`, value: mm(value), detail: `Das Teilegutachten des Fahrwerks verlangt mindestens ${min} mm von der Radmitte bis zur Radlaufkante. So ist die Höhe nicht eintragbar.` };
   if (d < 3) return { ...base, level: "gelb", title: `${NAME[axle]} genau an der Grenze`, value: mm(value), detail: `Nur ${mm(d)} über dem Minimum von ${min} mm. Neue Federn setzen sich – danach noch einmal messen.` };
   return { ...base, level: "gruen", title: `Höhe ${NAME[axle].toLowerCase()} zulässig`, value: mm(value), detail: `${mm(d)} über dem Minimum von ${min} mm aus dem Teilegutachten.` };
 }
@@ -73,14 +75,19 @@ function clearance(axle: AxleKey, f: AxleFitment): Finding[] {
     const at = NAME[axle].toLowerCase();
     if (v === null) return { id: `${id}-${axle}`, group: "freigang", level: "unbekannt", title: `${n.name} ${at}`, value: "messen", detail: n.how } satisfies Finding;
     const load = w.load === "statisch" ? "im Stand" : w.load;
+    const open = f.cases[0]!.checks.find((x) => x.id === "aussen")?.value === null;
     if (id === "oben" && v < 0)
       return {
         id: `${id}-${axle}`,
         group: "freigang",
-        level: w.c.status,
+        // Ohne das seitliche Maß ist offen, ob der Reifen innerhalb der Kante eintaucht oder streift
+        level: open ? "gelb" : w.c.status,
+        weight: open ? 0 : -v,
         title: `Reifen taucht ${at} ${mm(-v)} ein`,
         value: mm(v),
-        detail: `Die Lauffläche steht ${load} über der Radlaufkante. Das geht nur, solange die Reifenschulter innerhalb der Kante bleibt – seitliches Maß prüfen.`,
+        detail: open
+          ? `Die Lauffläche steht ${load} über der Radlaufkante. Ob das passt, entscheidet der seitliche Platz: Solange die Reifenschulter innerhalb der Kante bleibt, taucht das Rad frei ein. Dafür fehlt noch das Maß der Kotflügelkante.`
+          : `Die Lauffläche steht ${load} über der Radlaufkante. Das geht nur, solange die Reifenschulter innerhalb der Kante bleibt.`,
       } satisfies Finding;
     return { id: `${id}-${axle}`, group: "freigang", level: w.c.status, title: v < 0 ? `${n.name} ${at} streift` : `${n.name} ${at}`, value: mm(v), detail: `${load[0]!.toUpperCase()}${load.slice(1)}: ${w.c.note}.` } satisfies Finding;
   });
@@ -140,7 +147,7 @@ const RANK: Record<Ampel, number> = { rot: 0, gelb: 1, unbekannt: 2, gruen: 3 };
 
 /** Kopfzeile: das schwerste Ergebnis, dahinter wie viele weitere es gibt. */
 export function headline(list: Finding[]): { level: Ampel; title: string; more: number } {
-  const sorted = [...list].sort((a, b) => RANK[a.level] - RANK[b.level]);
+  const sorted = [...list].sort((a, b) => RANK[a.level] - RANK[b.level] || (b.weight ?? 0) - (a.weight ?? 0));
   const first = sorted[0];
   if (!first) return { level: "unbekannt", title: "Keine Daten", more: 0 };
   if (first.level === "gruen") return { level: "gruen", title: "Alles passt", more: 0 };

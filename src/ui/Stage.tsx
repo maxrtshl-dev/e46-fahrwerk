@@ -37,6 +37,8 @@ const ease = (t: number) => 1 - Math.pow(1 - t, 4);
 
 interface Props {
   photo: string;
+  /** Höhen auf dem Foto, falls nachgemessen; sonst gelten die aus dem Paket. */
+  reference: { heightFront: number; heightRear: number } | null;
   state: StageState | null;
   /** Während des Ziehens: Karosserie sofort, Räder erst danach neu. */
   live: boolean;
@@ -50,6 +52,7 @@ interface Props {
 
 export const Stage = forwardRef<StageHandle, Props>(function Stage({
   photo,
+  reference,
   state,
   live,
   focus,
@@ -70,8 +73,8 @@ export const Stage = forwardRef<StageHandle, Props>(function Stage({
   const [ready, setReady] = useState(false);
   const [shown, setShown] = useState(false);
   const [placed, setPlaced] = useState<Record<Axle, Placed> | null>(null);
-  const latest = useRef({ state, insets, focus });
-  latest.current = { state, insets, focus };
+  const latest = useRef({ state, insets, focus, reference });
+  latest.current = { state, insets, focus, reference };
 
   const place = useCallback(() => {
     const s = stage.current;
@@ -204,7 +207,7 @@ export const Stage = forwardRef<StageHandle, Props>(function Stage({
       const [plate, body, cap] = await Promise.all([loadPhotoTexture(pack.plateUrl), loadPhotoTexture(pack.bodyUrl), pack.capUrl ? loadPhotoTexture(pack.capUrl).catch(() => null) : null]);
       if (off || !gl.current) return;
       stage.current?.dispose();
-      stage.current = new PhotoStage(gl.current, pack.info, pack.reference, plate, body, LIGHT ? { lights: 8, shadow: 512, showAfter: 1 } : {});
+      stage.current = new PhotoStage(gl.current, pack.info, latest.current.reference ?? pack.reference, plate, body, LIGHT ? { lights: 8, shadow: 512, showAfter: 1 } : {});
       if (cap) stage.current.setCap(cap);
       view.current = null;
       setReady(true);
@@ -221,6 +224,13 @@ export const Stage = forwardRef<StageHandle, Props>(function Stage({
     gl.current.setSize(Math.round(size[0] * d), Math.round(size[1] * d), false);
     if (ready) go(false);
   }, [size, ready, go]);
+
+  useEffect(() => {
+    if (!ready || !reference) return;
+    stage.current?.setReference(reference);
+    place();
+    loop();
+  }, [reference, ready, place, loop]);
 
   // Stand übernehmen
   useEffect(() => {

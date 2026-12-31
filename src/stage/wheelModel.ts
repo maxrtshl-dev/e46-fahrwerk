@@ -86,6 +86,29 @@ const CAST = paint([0.2, 0.195, 0.185], 0.3, 0.7, 0, 0);
 const CAP = paint([0.02, 0.02, 0.022], 0, 0.3, 0.9, 0, 0.06);
 const CHROME = paint([0.7, 0.7, 0.71], 1, 0.22, 0, 0);
 
+/** Nabendeckel ohne Markenzeichen: lackierter Ring um eine satinierte Scheibe. */
+let plainCap: THREE.DataTexture | null = null;
+function neutralCap(): THREE.DataTexture {
+  if (plainCap) return plainCap;
+  const n = 192;
+  const px = new Uint8Array(n * n * 4);
+  const soft = (a: number, b: number, x: number) => Math.min(1, Math.max(0, (x - a) / (b - a)));
+  for (let j = 0; j < n; j++)
+    for (let i = 0; i < n; i++) {
+      const r = Math.hypot(i + 0.5 - n / 2, j + 0.5 - n / 2) / (n / 2);
+      const metal = 1 - soft(0.6, 0.615, r) + soft(0.655, 0.665, r) * (1 - soft(0.69, 0.7, r));
+      const v = 5 + (150 + 8 * Math.sin(r * 210)) * metal;
+      px.set([v, v, v * 1.01, 255 * (1 - metal)], (j * n + i) * 4);
+    }
+  const t = new THREE.DataTexture(px, n, n);
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.magFilter = THREE.LinearFilter;
+  t.generateMipmaps = true;
+  t.needsUpdate = true;
+  plainCap = t;
+  return t;
+}
+
 const rimCache = new Map<string, { face: Mesh; lip: Mesh; barrel: Mesh; back: Mesh; cap: number; bolt: number; lipDepth: number }>();
 const tireCache = new Map<string, { outer: Mesh; tread: Mesh; inner: Mesh; arc: number; radius: number; treadHalf: number }>();
 const remember = <T,>(c: Map<string, T>, k: string, make: () => T, max = 10): T => {
@@ -168,7 +191,8 @@ export function buildWheel(s: WheelSpec, u: LightUniforms, capTexture?: THREE.Te
   at(part(rim.lip, material(u, look.lip ?? look.face), "lip"), out);
   at(part(rim.back, material(u, look.lip ?? look.face), "back"), out);
   const cap = capMesh();
-  at(part(cap.disc, material(u, CAP, capTexture ? { uKind: 3, uPhoto: capTexture, uPhotoMap: new THREE.Vector4(1 / 68, 0, 1, 1) } : {}), "cap"), out - rim.cap);
+  const face = design.badge && capTexture ? capTexture : neutralCap();
+  at(part(cap.disc, material(u, CAP, { uKind: 3, uPhoto: face, uPhotoMap: new THREE.Vector4(1 / 68, 0, 1, 1) }), "cap"), out - rim.cap);
   at(part(cap.ring, material(u, CHROME), "ring"), out - rim.cap);
   const bolt = boltMesh();
   const bolts = merge(

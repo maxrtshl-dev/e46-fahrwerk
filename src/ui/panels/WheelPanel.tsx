@@ -4,7 +4,7 @@ import type { E46Data } from "../../core/data";
 import { defaultStaticRadius, parseTireSize } from "../../core/tire";
 import { TIRE_DEFLECTION_DEFAULT } from "../../core/thresholds";
 import { norm, sizeKey, sizeLabel, sizesForRim } from "../../db/tires";
-import { WHEELS, wheelById, type WheelEntry } from "../../db/wheels";
+import { SHAPE_NOTE, WHEELS, wheelById, type WheelEntry } from "../../db/wheels";
 import { FINISHES } from "../../stage/finishes";
 import { de, Group, Row, Segmented, signed, Stepper } from "../kit/controls";
 
@@ -115,7 +115,7 @@ export function WheelPanel({ d }: { d: E46Data }) {
         <span>Vorn und hinten gleich ändern</span>
         <input type="checkbox" className="switch" checked={same} onChange={(e) => setSame(e.target.checked)} />
       </label>
-      {entry && <p className="foot">{entry.source}</p>}
+      {entry && <p className="foot">{`${SHAPE_NOTE[entry.shape]} ${entry.source}`.trim()}</p>}
     </>
   );
 }

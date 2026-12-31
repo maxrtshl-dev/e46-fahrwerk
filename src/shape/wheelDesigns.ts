@@ -22,6 +22,8 @@ export interface WheelDesign {
   valve?: number;
   /** Radschrauben liegen unter einem Deckel. */
   covered?: boolean;
+  /** Nabendeckel des Fahrzeugherstellers: nimmt das Bild aus dem Fotopaket, wenn es eins gibt. */
+  badge?: boolean;
   /** Verschraubung Stern/Lippe bei mehrteiligen Rädern: Anzahl und Abstand zur Hornkante. */
   studs?: { count: number; inset: number };
   /** Was passiert, wenn die Anlagefläche tiefer liegt: ganze Scheibe wandert, oder nur die Mitte (konkav). */
@@ -102,6 +104,7 @@ function styling68(): WheelDesign {
   return {
     id: "styling68",
     inch: 17,
+    badge: true,
     lip: "step",
     mountDepth: 62.25,
     capDepth: 30.5,
@@ -144,6 +147,7 @@ interface Cast {
   /** Tiefe des Nabendeckels; fehlt = Höhe der Nabe. */
   cap?: number;
   covered?: boolean;
+  badge?: boolean;
   studs?: WheelDesign["studs"];
   bowl?: { bore?: number; bowl?: number; run?: number; tip?: number };
 }
@@ -163,6 +167,7 @@ function cast(c: Cast): WheelDesign {
     boltAngle: c.boltAngle,
     dish: c.dish,
     covered: c.covered,
+    badge: c.badge,
     studs: c.studs,
     face: {
       repeat: c.repeat,
@@ -189,7 +194,7 @@ const R18 = flangeRadius(18);
 /** BMW M Sternspeiche 193: fünf Speichenpaare, die sich zum Horn hin leicht öffnen. */
 const styling193 = () =>
   cast({
-    id: "styling193", inch: 18, J: 8, et: 34, lip: "flush", dish: "concave", repeat: 5, boltAngle: 36, outer: R18 - 13.2,
+    id: "styling193", inch: 18, badge: true, J: 8, et: 34, lip: "flush", dish: "concave", repeat: 5, boltAngle: 36, outer: R18 - 13.2,
     field: blend(13, disc(79), ring(R18 - 21), around(mirrored(spoke(bent([[10, 30, 15], [14, 84, 12.6], [20.5, 140, 11.4], [29, 195, 11.4], [37.5, 242, 14]]))), 5, 13)),
     profile: [[30, 41], [72, 40], [88, 37.5], [110, 31], [140, 22.5], [170, 16], [200, 11.6], [220, 9.4], [236, 8.4]],
     wall: { depth: 30, round: 2.8, steep: 9 }, crown: { height: 1.3, reach: 11 },
@@ -198,7 +203,7 @@ const styling193 = () =>
 /** BMW M Doppelspeiche 135 (Performance-Paket): fünf schmale Paare, fast parallel. */
 const styling135 = () =>
   cast({
-    id: "styling135", inch: 18, J: 8, et: 47, lip: "flush", dish: "concave", repeat: 5, boltAngle: 36, outer: R18 - 13.2,
+    id: "styling135", inch: 18, badge: true, J: 8, et: 47, lip: "flush", dish: "concave", repeat: 5, boltAngle: 36, outer: R18 - 13.2,
     field: blend(11, disc(77), ring(R18 - 22), around(mirrored(spoke(bent([[15.5, 30, 13], [16.2, 90, 11.2], [18, 150, 10.4], [21.6, 205, 10.8], [26, 244, 14]]))), 5, 11)),
     profile: [[30, 29.5], [70, 28.5], [86, 26.5], [110, 21.5], [145, 15], [180, 11], [210, 9], [236, 8.2]],
     wall: { depth: 28, round: 2.4, steep: 9 }, crown: { height: 1, reach: 9.5 },
@@ -207,7 +212,7 @@ const styling135 = () =>
 /** BMW M Doppelspeiche 67 (M3): zehn schlanke Speichen in fünf Paaren. */
 const styling67 = () =>
   cast({
-    id: "styling67", inch: 18, J: 8, et: 47, lip: "flush", dish: "concave", repeat: 5, boltAngle: 36, outer: R18 - 13.2,
+    id: "styling67", inch: 18, badge: true, J: 8, et: 47, lip: "flush", dish: "concave", repeat: 5, boltAngle: 36, outer: R18 - 13.2,
     field: blend(10, disc(78), ring(R18 - 20.5), around(mirrored(spoke([[14, 40, 10.5], [21, 110, 9], [29.5, 180, 8.6], [37.5, 246, 11]])), 5, 10)),
     profile: [[30, 30], [72, 29], [86, 27.4], [110, 22], [145, 15.4], [180, 11], [210, 8.8], [236, 8]],
     wall: { depth: 28, round: 2.2, steep: 9 }, crown: { height: 1.2, reach: 8 },
@@ -215,12 +220,12 @@ const styling67 = () =>
 
 /** Kreuzspeiche, mehrteilig mit verschraubter Lippe. */
 const kreuzspeiche = () => {
-  const arm = spoke([[-23, 66, 5.4], [-1, 146, 4.6], [21.5, 222, 5.4]]);
+  const arm = spoke([[-23, 66, 5.4], [-1.5, 143, 4.6], [20.5, 216, 5.4]]);
   return cast({
-    id: "kreuzspeiche", inch: 18, J: 8.5, et: 20, lip: "deep", dish: "disc", repeat: 5, boltAngle: 36, outer: R18 - 18,
-    field: blend(5, disc(83), ring(R18 - 38), around(mirrored(arm), 15, 5)),
-    profile: [[30, 58], [70, 57], [84, 55.6], [105, 52.5], [140, 48.6], [180, 46], [208, 45], [230.5, 45]],
-    wall: { depth: 20, round: 1.6, steep: 9 }, crown: { height: 1.3, reach: 4.6 }, studs: { count: 35, inset: 28.5 },
+    id: "kreuzspeiche", inch: 18, J: 8.5, et: 20, lip: "deep", dish: "disc", repeat: 5, boltAngle: 36, outer: R18 - 25,
+    field: blend(5, disc(83), ring(R18 - 44), around(mirrored(arm), 15, 5)),
+    profile: [[30, 58], [70, 57], [84, 55.6], [105, 52.5], [140, 48.6], [180, 46], [205, 45], [223.5, 45]],
+    wall: { depth: 20, round: 1.6, steep: 9 }, crown: { height: 1.3, reach: 4.6 }, studs: { count: 35, inset: 34.5 },
   });
 };
 
@@ -284,13 +289,13 @@ const doppel7 = () =>
 /** Fünf breite Speichen im Tiefbett mit polierter Lippe. */
 const tiefbett5 = () =>
   cast({
-    id: "tiefbett5", inch: 17, J: 8.5, et: 13, lip: "deep", dish: "disc", repeat: 5, boltAngle: 36, outer: flangeRadius(17) - 18,
+    id: "tiefbett5", inch: 17, J: 8.5, et: 13, lip: "deep", dish: "disc", repeat: 5, boltAngle: 36, outer: flangeRadius(17) - 25,
     field: cut(
-      blend(24, disc(82), ring(flangeRadius(17) - 38), around(spoke(bent([[0, 40, 33], [0, 90, 28], [0, 135, 25], [0, 180, 27], [0, 226, 38]])), 5, 24)),
+      blend(24, disc(82), ring(flangeRadius(17) - 44), around(spoke(bent([[0, 40, 33], [0, 90, 28], [0, 135, 25], [0, 180, 27], [0, 226, 38]])), 5, 24)),
       around(blend(6, disc(4.5, 0, 104), spoke([[0, 104, 4.5], [0, 172, 7]])), 5, 1),
     ),
-    profile: [[30, 63], [72, 62], [90, 59.6], [120, 55], [155, 51.6], [190, 50], [218, 50]],
-    wall: { depth: 28, round: 3.6, steep: 8 }, crown: { height: 1.4, reach: 18 }, studs: { count: 30, inset: 28.5 },
+    profile: [[30, 63], [72, 62], [90, 59.6], [120, 55], [155, 51.6], [188, 50], [210.7, 50]],
+    wall: { depth: 28, round: 3.6, steep: 8 }, crown: { height: 1.4, reach: 18 }, studs: { count: 30, inset: 34.5 },
   });
 
 const MAKERS: Record<string, () => WheelDesign> = { styling68, styling193, styling135, styling67, kreuzspeiche, klassik20, parallelspeiche, sechsspeiche, zehnspeiche, ypsilon, doppel7, tiefbett5 };

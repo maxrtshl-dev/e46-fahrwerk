@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import type { AxleKey } from "../../app/stageState";
 import { sectionWidth } from "../../app/stageState";
 import { useSetup } from "../../app/store";
 import { circumference, REFERENCE_TIRE } from "../../app/verdict";
@@ -6,14 +7,14 @@ import { TIRE_DEFLECTION_DEFAULT } from "../../core/thresholds";
 import { defaultStaticRadius, parseTireSize } from "../../core/tire";
 import { modelsFor, MODEL_SOURCE, norm, NORM_SOURCE, sizeKey, sizeLabel, sizesForRim, stretchLabel, type TireModel } from "../../db/tires";
 import { tireShape } from "../../shape/tireShape";
+import type { StageState } from "../../stage/photoStage";
 import { TireSection } from "../TireSection";
 import { Chips, de, Group, Row, Segmented, signed } from "../kit/controls";
 
 const KIND: Record<TireModel["kind"], string> = { sommer: "Sommer", winter: "Winter", ganzjahr: "Ganzjahr", gelaende: "Gelände" };
 
-export function TirePanel() {
+export function TirePanel({ state, ghost, axle, onAxle }: { state: StageState | null; ghost: StageState | null; axle: AxleKey; onAxle: (a: AxleKey) => void }) {
   const s = useSetup();
-  const [axle, setAxle] = useState<"front" | "rear">("front");
   const [brand, setBrand] = useState<string | null>(null);
   const w = s.wheels[axle];
   const size = sizeKey(w.tire);
@@ -46,14 +47,14 @@ export function TirePanel() {
       <Segmented
         label="Achse"
         value={axle}
-        onChange={setAxle}
+        onChange={onAxle}
         options={[
           { value: "front", label: "Vorn" },
           { value: "rear", label: "Hinten" },
         ]}
       />
       <div className="tire-hero">
-        <TireSection shape={shape} rimJ={w.widthJ} deflection={shape.outerRadius - w.staticRadius} camberDeg={0} />
+        {state && <TireSection wheel={state[axle]} ghost={ghost?.[axle]} width={width} />}
         <dl>
           <div>
             <dt>Sitz auf der Felge</dt>
