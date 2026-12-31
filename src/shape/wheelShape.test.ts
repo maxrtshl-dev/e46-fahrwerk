@@ -1,0 +1,94 @@
+import { describe, expect, it } from "vitest";
+import type { Mesh } from "./mesh";
+import { DESIGNS, fitDesign } from "./wheelDesigns";
+import { edgeDrop, edgeReach, faceMesh, FLANGE_TOP, rimMeshes } from "./wheelShape";
+import { flangeRadius } from "./rimNorm";
+import { windingAgrees } from "./tireShape.test";
+
+const bounds = (m: Mesh) => {
+  let r = 0;
+  let zMin = Infinity;
+  let zMax = -Infinity;
+  for (let i = 0; i < m.pos.length; i += 3) {
+    r = Math.max(r, Math.hypot(m.pos[i]!, m.pos[i + 1]!));
+    zMin = Math.min(zMin, m.pos[i + 2]!);
+    zMax = Math.max(zMax, m.pos[i + 2]!);
+  }
+  return { r, zMin, zMax };
+};
+const areaXY = (m: Mesh) => {
+  let a = 0;
+  const p = (i: number, k: 0 | 1) => m.pos[i * 3 + k]!;
+  for (let t = 0; t < m.idx.length; t += 3) {
+    const [i, j, k] = [m.idx[t]!, m.idx[t + 1]!, m.idx[t + 2]!];
+    a += ((p(j, 0) - p(i, 0)) * (p(k, 1) - p(i, 1)) - (p(j, 1) - p(i, 1)) * (p(k, 0) - p(i, 0))) / 2;
+  }
+  return a;
+};
+
+describe("Fensterkante", () => {
+  const w = { depth: 23, round: 3, steep: 4.6 };
+  it("fällt stetig von der Sichtfläche bis zur vollen Tiefe", () => {
+    expect(edgeDrop(0, w)).toBeCloseTo(23, 5);
+    expect(edgeDrop(edgeReach(w), w)).toBeCloseTo(0, 5);
+    let last = 24;
+    for (let d = 0; d < 9; d += 0.05) {
+      const v = edgeDrop(d, w);
+      expect(v).toBeLessThanOrEqual(last + 1e-9);
+      expect(last - v).toBeLessThan(1.1);
+      last = v;
+    }
+  });
+});
+
+describe("Styling 68", () => {
+  const d = DESIGNS.styling68!;
+  const m = faceMesh(fitDesign(d, 17, d.mountDepth).face);
+
+  it("hat fünf gleiche Sektoren mit Durchbrüchen", () => {
+    // Fläche der Sichtseite ohne die fünf großen Fenster, Schlitze und Löcher
+    const full = Math.PI * (213 ** 2 - 31 ** 2);
+    const open = 1 - areaXY(m) / full;
+    expect(open).toBeGreaterThan(0.4);
+    expect(open).toBeLessThan(0.62);
+    expect(windingAgrees(m)).toBeGreaterThan(0.97);
+  });
+
+  it("wölbt sich in der Speichenmitte nach vorn (aus den Fotos: 6 mm hinter der Hornkante)", () => {
+    const z = (r0: number, r1: number) => {
+      let best = -Infinity;
+      for (let i = 0; i < m.pos.length; i += 3) {
+        const r = Math.hypot(m.pos[i]!, m.pos[i + 1]!);
+        if (r > r0 && r < r1) best = Math.max(best, m.pos[i + 2]!);
+      }
+      return best;
+    };
+    expect(z(130, 140)).toBeCloseTo(-6.2, 0);
+    expect(z(36, 42)).toBeLessThan(-29);
+    expect(z(185, 192)).toBeLessThan(-14);
+  });
+
+  it("wächst mit dem Zollmaß bis ans neue Bett, die Nabe bleibt", () => {
+    const f18 = fitDesign(d, 18, d.mountDepth).face;
+    expect(f18.outer - fitDesign(d, 17, d.mountDepth).face.outer).toBeCloseTo(flangeRadius(18) - flangeRadius(17), -1);
+    expect(f18.bore).toBe(31);
+  });
+
+  it("rückt bei kleinerer Einpresstiefe als Ganzes nach innen", () => {
+    const deep = fitDesign(d, 17, d.mountDepth + 15);
+    expect(deep.cap).toBeCloseTo(d.capDepth + 15);
+    expect(deep.face.profile[0]![1]).toBeCloseTo(d.face.profile[0]![1] + 15);
+  });
+});
+
+describe("Felgenbett", () => {
+  it("ist so breit wie die Maulweite plus beide Hörner", () => {
+    for (const J of [7.5, 8.5, 9.5]) {
+      const r = rimMeshes({ inch: 17, J, lip: "step" }, 48);
+      const b = bounds(r.barrel);
+      expect(-b.zMin).toBeCloseTo(J * 25.4 + 2 * FLANGE_TOP + 3, 0);
+      expect(bounds(r.lip).r).toBeCloseTo(flangeRadius(17), 1);
+      expect(windingAgrees(r.lip)).toBeGreaterThan(0.95);
+    }
+  });
+});
