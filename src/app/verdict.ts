@@ -78,7 +78,7 @@ function clearance(axle: AxleKey, f: AxleFitment): Finding[] {
     const side = w.id === "aussen" ? w.c : f.cases.find((k) => k.load.name === w.load)!.checks.find((x) => x.id === "aussen");
     const open = side?.value == null;
     const tol = w.c.tolerance ?? 0;
-    const rough = tol ? ` Die Lage der Kante ist aus zwei Fotos berechnet, auf rund ±${tol} mm genau. Miss nach, bevor du etwas kaufst.` : "";
+    const rough = tol ? ` Die Lage der Kante ist aus deinen Fotos berechnet, auf rund ±${tol} mm genau. Miss nach, bevor du etwas kaufst.` : "";
     if (id === "oben" && v < 0)
       return {
         id: `${id}-${axle}`,

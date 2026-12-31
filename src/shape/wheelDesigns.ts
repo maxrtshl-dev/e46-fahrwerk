@@ -73,7 +73,7 @@ function boltPocket(angle: number, seat: number, face: (r: number) => number, o:
 
 // ---------------------------------------------------------------- BMW Styling 68 M
 // Konturen aus dem Produktfoto (Außenhorn 17" = 235,6 mm als Maßstab), über alle fünf Speichen
-// gemittelt; Tiefen aus der Parallaxe in drei Fotos vom Auto. Genauigkeit rund ±2 mm.
+// gemittelt; Tiefen aus der Parallaxe in vier Fotos vom Auto. Genauigkeit rund ±2 mm.
 const S68_WINDOW: Pt[] = [
   [67.4, 93.5], [63.9, 96.2], [60.6, 99.1], [57.3, 102], [54.2, 105.2], [51.3, 108.6], [48.7, 112.1], [46.2, 115.8], [43.9, 119.5],
   [41.9, 123.4], [40, 127.4], [38.3, 131.5], [37, 135.7], [35.9, 140], [35, 144.4], [34.4, 148.8], [34.2, 153.3], [34.3, 157.9],
@@ -81,8 +81,11 @@ const S68_WINDOW: Pt[] = [
 ];
 const S68_PROFILE: Pt[] = [
   [30, 30.4], [40, 29.6], [60, 27.5], [70, 25.4], [80, 21.8], [90, 16.6], [100, 11.8], [110, 8.8], [120, 7.1], [135, 6.2], [150, 7.2],
-  [165, 10.4], [180, 13.4], [192, 15], [198, 15.5], [201.6, 15.9], [203.8, 17], [205.2, 19.6], [206, 24], [206.6, 30],
+  // Zum Rand hin abfallend, dann mit kleiner Hohlkehle in die Wand hinter der Lippe
+  [165, 10.2], [180, 13.3], [190, 16.1], [196.5, 18.3], [202, 20.7], [206, 22.5], [209, 23.9], [210.4, 24.4], [211.4, 24.3], [212, 23.8], [212.4, 23],
 ];
+/** Boden der Nut zwischen den Doppelspeichen: eben, aus der Lage des kleinen Lochs in allen fünf Speichen. */
+const S68_FLOOR = 46.5;
 
 function styling68(): WheelDesign {
   const face = (r: number) => {
@@ -91,15 +94,14 @@ function styling68(): WheelDesign {
     const [a, b] = [S68_PROFILE[i]!, S68_PROFILE[i + 1]!];
     return a[1] + ((b[1] - a[1]) * (r - a[0])) / (b[0] - a[0]);
   };
-  const slot = symmetric([
-    ...arc(0, 100.4, 5.3, -90, 0, 7).slice(1), [5.4, 112], [5.6, 120], [5.8, 130], [6, 142], [6.2, 154], [6.3, 168], [6.3, 179.4], [5.7, 181.8], [4.1, 183],
-  ]);
+  // Durchbruch zwischen den beiden Speichen: beginnt bei r = 95 und läuft offen bis ins Bett
+  const slot = symmetric([[5.2, 95], [6.7, 95.5], [7.4, 97], [7.5, 100], [7.5, 226]]);
   const hole = circle(0, 59.8, 3.9, 18);
   const channel: Recess = {
-    line: symmetric([...arc(0, 60.4, 11.9, -90, 0, 9).slice(1), [12, 75], [11.9, 99], [11.6, 119], [11.3, 139], [11.1, 171], [11, 195], [11, 212]]),
-    wall: 2.7,
-    // Der Kanal beginnt flach am kleinen Loch und wird zum Schlitz hin tiefer.
-    depth: (_x, y) => 7.5 + 13.5 * smoothstep(60, 104, y),
+    line: symmetric([...arc(0, 60.4, 11.9, -90, 0, 9).slice(1), [11.9, 75], [11.9, 104]]),
+    wall: 4.4,
+    groove: { round: 2.8, steep: 14 },
+    depth: (_x, _y, r) => S68_FLOOR - face(r),
   };
   return {
     id: "styling68",
@@ -108,18 +110,18 @@ function styling68(): WheelDesign {
     lip: "step",
     mountDepth: 62.25,
     capDepth: 30.5,
-    boltDepth: 45,
+    boltDepth: 54,
     boltAngle: 36,
     valve: 180,
     dish: "disc",
     face: {
       repeat: 5,
-      openings: [{ line: mirrorAt(S68_WINDOW, 36) }, { line: slot, wall: { depth: 9, round: 0.8, steep: 9 } }, { line: hole, wall: { depth: 9, round: 0.7, steep: 9 } }],
-      recesses: [channel, ...boltPocket(36, 41.5, face)],
+      openings: [{ line: mirrorAt(S68_WINDOW, 36) }, { line: slot, wall: { depth: 25, round: 2.8, steep: 14 } }, { line: hole, wall: { depth: 9, round: 0.7, steep: 9 } }],
+      recesses: [channel, ...boltPocket(36, 50.5, face)],
       profile: S68_PROFILE,
       wall: { depth: 23, round: 2.4, steep: 4.8 },
       crown: { height: 1.3, reach: 20 },
-      outer: 206.6,
+      outer: 212.4,
       bore: 31,
     },
   };

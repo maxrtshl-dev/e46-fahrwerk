@@ -75,7 +75,7 @@ export const Stage = forwardRef<StageHandle, Props>(function Stage({
   const [size, setSize] = useState<[number, number]>([0, 0]);
   const [ready, setReady] = useState(false);
   const [shown, setShown] = useState(false);
-  const [placed, setPlaced] = useState<Record<Axle, Placed> | null>(null);
+  const [placed, setPlaced] = useState<Partial<Record<Axle, Placed>> | null>(null);
   const latest = useRef({ state, insets, focus, reference });
   latest.current = { state, insets, focus, reference };
 
@@ -85,8 +85,8 @@ export const Stage = forwardRef<StageHandle, Props>(function Stage({
     if (!s || !st) return;
     const d = window.devicePixelRatio > 1 ? Math.min(2, window.devicePixelRatio) : 1;
     const px = (p: [number, number, number], body = false) => s.toCanvas(p, body).map((v) => v / d) as [number, number];
-    const out = {} as Record<Axle, Placed>;
-    for (const a of AXLES) {
+    const out: Partial<Record<Axle, Placed>> = {};
+    for (const a of s.axles) {
       const c = s.wheelCenter(a);
       const ref = s.info[a].center;
       const h0 = a === "front" ? s.ref.heightFront : s.ref.heightRear;
@@ -133,15 +133,20 @@ export const Stage = forwardRef<StageHandle, Props>(function Stage({
     const fh = Math.max(120, h - i.top - i.bottom);
     const [bx, by, bw, bh] = s.info.bodyBox;
     let r: [number, number, number, number];
-    if (f === "auto") r = [bx - bw * 0.03, by - bh * 0.12, bw * 1.06, bh * 1.36];
+    const { near, cutLeft } = s.info;
+    const wheel = f === "auto" ? near : s.axles.includes(f) ? f : undefined;
+    if (!wheel) r = [bx - bw * 0.03, by - bh * 0.12, bw * 1.06, bh * 1.36];
     else {
-      const [cx, cy, half] = s.wheelBox(f);
-      r = [cx - half * 1.3, cy - half * 1.42, half * 2.6, half * 2.6];
+      const [cx, cy, half] = s.wheelBox(wheel);
+      // Nahaufnahme: ohne Blick auf ein einzelnes Rad bleibt der Kotflügel mit im Bild
+      const g = f === "auto" ? 1.36 : 1;
+      r = [cx - half * 1.3 * g, cy - half * 1.42 * g, half * 2.6 * g, half * 2.6 * g];
     }
     let k = Math.min(fw / r[2], fh / r[3]);
     k = Math.min(k, 2.6);
     // Über den Rand hinaus setzt sich die Kulisse gespiegelt fort – dort liegt meist das Blatt
-    const cx = r[0] + r[2] / 2 + (w / 2 - (i.left + fw / 2)) / k;
+    let cx = r[0] + r[2] / 2 + (w / 2 - (i.left + fw / 2)) / k;
+    if (cutLeft !== undefined) cx = Math.max(cx, cutLeft + w / 2 / k);
     const cy = r[1] + r[3] / 2 + (h / 2 - (i.top + fh / 2)) / k;
     return { cx, cy, scale: k * d };
   }, []);
@@ -278,6 +283,7 @@ export const Stage = forwardRef<StageHandle, Props>(function Stage({
     const [x, y] = [e.clientX - b.left, e.clientY - b.top];
     for (const a of AXLES) {
       const p = placed[a];
+      if (!p) continue;
       const r = Math.hypot(p.ground[0] - p.hub[0], p.ground[1] - p.hub[1]);
       if (Math.hypot(x - p.hub[0], y - p.hub[1]) < r * 1.1) {
         onFocus(focus === a ? "auto" : a);
@@ -296,6 +302,7 @@ export const Stage = forwardRef<StageHandle, Props>(function Stage({
           {dims &&
             AXLES.map((a) => {
               const p = placed[a];
+              if (!p) return null;
               return (
                 <g key={a} className="dim">
                   <line x1={p.hub[0]} y1={p.hub[1]} x2={p.arch[0]} y2={p.arch[1]} />
@@ -312,6 +319,7 @@ export const Stage = forwardRef<StageHandle, Props>(function Stage({
           .filter((t) => focus === "auto" || focus === t.axle)
           .map((t) => {
             const p = placed[t.axle];
+            if (!p) return null;
             return <Mark key={t.axle} tag={t} x={p.arch[0]} y={p.arch[1]} min={insets.left + 10} max={size[0] - insets.right - 10} />;
           })}
     </div>

@@ -13,6 +13,10 @@ export interface PhotoInfo extends PhotoCalibration {
   id: string;
   /** Name der Ansicht, z. B. „Seite“. */
   title?: string;
+  /** Nahaufnahme: nur dieses Rad ist im Bild. */
+  near?: Axle;
+  /** Links davon endet der Wagen am Bildrand; der Ausschnitt darf nicht darüber hinaus. */
+  cutLeft?: number;
   /** Lage der Karosserie-Ebene im Foto: x, y, Breite, Höhe. */
   bodyBox: [number, number, number, number];
   /** Radlaufkante um die Radmitte des Fotos: [Winkel ab vorn, Radius mm]. */
@@ -210,7 +214,9 @@ export class PhotoStage {
   private body: THREE.Mesh<THREE.BufferGeometry, THREE.RawShaderMaterial>;
   private bodyRest: Float32Array;
   private bodyPts: Float32Array;
-  private layers: Record<Axle, Layer>;
+  /** Achsen, deren Rad im Bild ist. */
+  readonly axles: Axle[];
+  private layers: Layer[];
   private lights: LightSample[];
   private env: THREE.WebGLRenderTarget;
   private state: StageState | null = null;
@@ -244,7 +250,7 @@ export class PhotoStage {
     const ray = new THREE.Matrix3().set(R[0]!, R[3]!, R[6]!, R[1]!, R[4]!, R[7]!, R[2]!, R[5]!, R[8]!);
     this.plate = new THREE.Mesh(
       unitQuad,
-      raw(PLATE_VERT, PLATE_FRAG, { ...share, uPlate: { value: plate }, uSize: { value: new THREE.Vector2(W, H) }, uRay: { value: ray }, uCam: { value: new THREE.Vector3(...info.C) }, uF: { value: info.f }, uFoot: { value: [new THREE.Vector4(), new THREE.Vector4()] } }, false),
+      raw(PLATE_VERT, PLATE_FRAG, { ...share, uPlate: { value: plate }, uSize: { value: new THREE.Vector2(W, H) }, uRay: { value: ray }, uCam: { value: new THREE.Vector3(...info.C) }, uF: { value: info.f }, uFoot: { value: [new THREE.Vector4(1e6, 1e6, 0, 0), new THREE.Vector4(1e6, 1e6, 0, 0)] } }, false),
     );
     // Karosserie-Gitter: jeder Knoten kennt seinen Punkt auf der Seitenwand
     const [bx, by, bw, bh] = info.bodyBox;
@@ -284,8 +290,9 @@ export class PhotoStage {
     }
     pos.setUsage(THREE.DynamicDrawUsage);
     this.body = new THREE.Mesh(geo, raw(BODY_VERT, BODY_FRAG, { ...share, uBody: { value: body } }, true));
-    this.layers = { front: this.makeLayer("front", share), rear: this.makeLayer("rear", share) };
-    const order = [this.plate, this.layers.front.back, this.layers.rear.back, this.body, this.layers.front.front, this.layers.rear.front];
+    this.axles = info.near ? [info.near] : AXLES;
+    this.layers = this.axles.map((a) => this.makeLayer(a, share));
+    const order = [this.plate, ...this.layers.map((l) => l.back), this.body, ...this.layers.map((l) => l.front)];
     order.forEach((m, i) => {
       m.renderOrder = i;
       m.frustumCulled = false;
@@ -378,13 +385,13 @@ export class PhotoStage {
   setReference(r: PhotoReference) {
     if (r.heightFront === this.reference.heightFront && r.heightRear === this.reference.heightRear) return;
     this.reference = r;
-    for (const a of AXLES) this.layers[a].occKey = "";
+    for (const l of this.layers) l.occKey = "";
     if (this.state) this.setState(this.state);
   }
 
   setCap(t: THREE.Texture | null) {
     this.capTexture = t;
-    for (const a of AXLES) this.layers[a].key = "";
+    for (const l of this.layers) l.key = "";
     if (this.state) this.setState(this.state);
   }
 
@@ -457,10 +464,10 @@ export class PhotoStage {
     const { front: dF, rear: dR } = this.lift(s);
     this.placeBody(dF, dR);
     this.dirty = true;
-    if (live && AXLES.every((a) => this.layers[a].ready)) return;
+    if (live && this.visible) return;
     const foot = this.plate.material.uniforms.uFoot!.value as THREE.Vector4[];
-    AXLES.forEach((axle, i) => {
-      const l = this.layers[axle];
+    this.layers.forEach((l, i) => {
+      const { axle } = l;
       const p: WheelPose = this.info[axle];
       const w = s[axle];
       const n = outward(this.info.side, w.camberDeg, p.steerDeg);
@@ -498,8 +505,7 @@ export class PhotoStage {
     this.dirty = true;
     if (!settle) return;
     const k = Math.min(3, Math.max(1.5, Math.ceil(v.scale * 2) / 2));
-    for (const a of AXLES) {
-      const l = this.layers[a];
+    for (const l of this.layers) {
       l.shot.setSize(Math.round(l.crop.w * k), Math.round(l.crop.h * k));
     }
     this.dirty = true;
@@ -516,9 +522,9 @@ export class PhotoStage {
     return [(u - this.view.cx) * this.view.scale + this.canvas.value.x / 2, (v - this.view.cy) * this.view.scale + this.canvas.value.y / 2];
   }
 
-  /** Beide Räder sind mindestens einmal gezeichnet. */
+  /** Alle Räder im Bild sind mindestens einmal gezeichnet. */
   get visible() {
-    return AXLES.every((a) => this.layers[a].ready);
+    return this.layers.every((l) => l.ready);
   }
 
   /** Rad im Foto: Mitte und halbe Höhe in Fotopunkten. */
@@ -535,15 +541,14 @@ export class PhotoStage {
   }
 
   get busy() {
-    return AXLES.some((a) => !this.layers[a].shot.done);
+    return this.layers.some((l) => !l.shot.done);
   }
 
   /** Einen Schritt weiterrechnen und zeichnen. Liefert true, solange noch etwas zu tun ist. */
   frame(): boolean {
     const { gl } = this;
     const need = this.o.showAfter ?? 6;
-    for (const a of AXLES) {
-      const l = this.layers[a];
+    for (const l of this.layers) {
       if (!l.wheel || l.shot.done) continue;
       l.shot.step();
       if (l.shot.done || l.shot.frame >= (l.ready ? need : 1)) this.show(l);
@@ -582,14 +587,13 @@ export class PhotoStage {
   }
 
   dispose() {
-    for (const a of AXLES) {
-      const l = this.layers[a];
+    for (const l of this.layers) {
       if (l.wheel) disposeWheel(l.wheel);
       l.occluders.forEach((m) => m.geometry.dispose());
       l.shot.dispose();
       l.back.material.dispose();
       l.front.material.dispose();
-      this.shown[a]?.dispose();
+      this.shown[l.axle]?.dispose();
     }
     this.body.geometry.dispose();
     this.body.material.dispose();

@@ -145,12 +145,16 @@ void main() {
     base *= 0.85 + 0.25 * ring;
     rough += 0.1 * ring;
   } else if (uKind == 6) {
-    // Felgenbett: in der Kehle hinter der Lippe sammelt sich Schmutz, nach hinten wird es dunkler
+    // Felgenbett: in der Kehle hinter der Lippe sammelt sich Schmutz (Grenze im Foto bei 32 mm), am Bettende wieder
     float z = -vObj.z;
-    float dirt = smoothstep(7.0, 19.0, z) * (1.0 - 0.62 * smoothstep(24.0, 33.0, z)) + 0.4 * smoothstep(48.0, 90.0, z);
+    float in_ = uPhotoMap.x - length(vObj.xy);
+    float dirt = smoothstep(7.0, 14.0, z) * (1.0 - 0.94 * smoothstep(30.5, 33.0, z)) + smoothstep(41.6, 42.8, in_) * (1.0 - smoothstep(48.0, 49.0, in_)) * step(z, 62.0) + 0.6 * smoothstep(60.0, 86.0, z);
+    dirt = min(dirt, 1.0);
     base *= mix(vec3(1.0), uTread.xyz, dirt * uTread.w);
-    rough = mix(rough, 0.72, dirt * uTread.w);
-    coat *= 1.0 - 0.75 * dirt * uTread.w;
+    // Staubfilm auf dem ganzen Bett: streut das Licht, wo blanker Lack ins dunkle Radhaus spiegeln würde
+    metal *= 1.0 - (0.8 + 0.1 * dirt) * uTread.w;
+    rough = mix(rough, 0.72, (0.4 + 0.6 * dirt) * uTread.w);
+    coat *= 1.0 - (0.45 + 0.4 * dirt) * uTread.w;
   } else if (uKind == 5) {
     // Produktfoto auf der Sichtseite: Lage aus der Aufnahme mit endlichem Abstand
     float k = uPhotoMap.x / (1.0 - vObj.z * uPhotoMap.y);

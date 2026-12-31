@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FINISHES } from "../stage/finishes";
-import { listPhotos, type PhotoEntry } from "../stage/pack";
+import { listPhotos, photoFor, type PhotoEntry } from "../stage/pack";
 import { wheelById } from "../db/wheels";
 import { Stage, type Focus, type StageHandle, type Tag } from "../ui/Stage";
 import { de, Dot } from "../ui/kit/controls";
@@ -63,7 +63,7 @@ export function App() {
   const [photos, setPhotos] = useState<PhotoEntry[] | null>(null);
   useEffect(() => void listPhotos().then(setPhotos), []);
   const noPhoto = broken || photos?.length === 0;
-  const photo = photos && (photos.find((p) => p.id === s.photo) ?? photos[0])?.id;
+  const photo = photos && photoFor(photos, s.photo, focus)?.id;
   const stage = useRef<StageHandle>(null);
   const [height, setHeight] = useState(window.innerHeight);
   useEffect(() => {
@@ -155,7 +155,11 @@ export function App() {
       {photos && photos.length > 1 && !(large && !wide) && (
         <div className="views" role="group" aria-label="Ansicht wählen" style={{ bottom: insets.bottom + (wide ? -16 : 12) }}>
           {photos.map((p) => (
-            <button key={p.id} type="button" aria-pressed={p.id === photo} aria-label={p.title} title={p.title} onClick={() => s.setPhoto(p.id)}>
+            <button key={p.id} type="button" aria-pressed={p.id === photo} aria-label={p.title} title={p.title} onClick={() => {
+                s.setPhoto(p.id);
+                setFocus("auto");
+              }}
+            >
               <img src={p.thumbUrl} alt="" draggable={false} />
             </button>
           ))}
@@ -184,10 +188,13 @@ export function App() {
                 <MenuItem
                   key={f}
                   label={l}
-                  checked={focus === f}
+                  checked={f === "auto" ? focus === "auto" && !photos?.find((p) => p.id === photo)?.near : focus === f}
                   onClick={() => {
                     setFocus(f);
                     setMenu(null);
+                    // „Ganzes Auto“ aus der Nahaufnahme heraus: zurück zum ersten Foto mit dem ganzen Wagen
+                    const whole = photos?.find((p) => !p.near);
+                    if (f === "auto" && whole && photos?.find((p) => p.id === photo)?.near) s.setPhoto(whole.id);
                   }}
                 />
               ))}

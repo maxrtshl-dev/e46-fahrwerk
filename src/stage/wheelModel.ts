@@ -79,9 +79,9 @@ function part(m: Mesh, mat: THREE.RawShaderMaterial, name: string): THREE.Mesh {
 }
 
 const RUBBER = paint([0.015, 0.015, 0.0155], 0, 0.76, 0, 0);
-const IRON = paint([0.1, 0.085, 0.075], 0.35, 0.72, 0, 0);
-const SWEPT = paint([0.42, 0.41, 0.4], 0.9, 0.36, 0, 0);
-const STEEL = paint([0.075, 0.075, 0.08], 0.7, 0.45, 0.1, 0);
+const IRON = paint([0.055, 0.045, 0.038], 0.3, 0.78, 0, 0);
+const SWEPT = paint([0.4, 0.375, 0.33], 0.9, 0.36, 0, 0);
+const STEEL = paint([0.17, 0.17, 0.175], 0.6, 0.58, 0, 0);
 const CAST = paint([0.2, 0.195, 0.185], 0.3, 0.7, 0, 0);
 const CAP = paint([0.02, 0.02, 0.022], 0, 0.3, 0.9, 0, 0.06);
 const CHROME = paint([0.7, 0.7, 0.71], 1, 0.22, 0, 0);
@@ -187,7 +187,7 @@ export function buildWheel(s: WheelSpec, u: LightUniforms, capTexture?: THREE.Te
   at(part(rim.face, material(u, look.face), "face"), out);
   // Das Bett ist lackiert wie der Stern; hinter der Lippe liegt Schmutz
   const f = look.face;
-  at(part(rim.barrel, material(u, { ...f, base: f.base.map((v) => v * 0.92) as Paint["base"] }, { uKind: 6, uTread: new THREE.Vector4(0.4, 0.375, 0.33, design.lip === "step" ? 1 : 0.55) }), "barrel"), out);
+  at(part(rim.barrel, material(u, { ...f, base: f.base.map((v) => v * 0.92) as Paint["base"] }, { uKind: 6, uTread: new THREE.Vector4(0.17, 0.16, 0.135, design.lip === "step" ? 1 : 0.5), uPhotoMap: new THREE.Vector4(flangeRadius(inch), 0, 0, 0) }), "barrel"), out);
   at(part(rim.lip, material(u, look.lip ?? look.face), "lip"), out);
   at(part(rim.back, material(u, look.lip ?? look.face), "back"), out);
   const cap = capMesh();

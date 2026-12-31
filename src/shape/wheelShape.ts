@@ -21,6 +21,8 @@ export interface Recess {
   depth: (x: number, y: number, r: number) => number;
   /** Breite der Wand in der Draufsicht. */
   wall: number;
+  /** Nut mit gerundeter Kante und steiler Wand statt weicher Mulde; geht ohne Absatz in Durchbrüche über. */
+  groove?: { round: number; steep: number };
   /** Eigene Wiederholung, z. B. fünf Schrauben bei sechs Speichen (nur wenn repeat = 1). */
   repeat?: number;
 }
@@ -73,6 +75,16 @@ export function edgeDrop(d: number, w: Wall): number {
   return w.round - Math.sqrt(Math.max(0, w.round * w.round - x * x));
 }
 
+/** Nutwand: `d` mm innerhalb der Kontur, unten mit kleiner Hohlkehle in den Boden `depth`. */
+export function grooveDrop(d: number, depth: number, g: { round: number; steep: number }): number {
+  const phi = Math.atan(g.steep);
+  const ex = g.round * Math.sin(phi);
+  const z = d < ex ? g.round - Math.sqrt(Math.max(0, g.round * g.round - d * d)) : g.round * (1 - Math.cos(phi)) + (d - ex) * g.steep;
+  const k = 3;
+  const h = Math.min(1, Math.max(0, 0.5 + (depth - z) / (2 * k)));
+  return Math.max(0, z * h + depth * (1 - h) - k * h * (1 - h));
+}
+
 export const edgeReach = (w: Wall) => {
   const phi = Math.atan(w.steep);
   return w.round * Math.sin(phi) + (w.depth - w.round * (1 - Math.cos(phi))) / w.steep;
@@ -106,9 +118,10 @@ export function faceDepth(spec: FaceSpec): (x: number, y: number) => number {
   return (x, y) => {
     const r = Math.hypot(x, y);
     let z = base(r) + (spec.relief?.(x, y, r) ?? 0);
+    let cut = 0;
     for (const e of edges) {
       const d = e.f.at(x, y);
-      z += edgeDrop(d, e.w);
+      cut += edgeDrop(d, e.w);
       if (spec.crown && e.crown) {
         const t = Math.min(1, d / spec.crown.reach);
         z += spec.crown.height * (1 - t) * (1 - t);
@@ -120,9 +133,11 @@ export function faceDepth(spec: FaceSpec): (x: number, y: number) => number {
         const u = x * c - y * s;
         const v = x * s + y * c;
         if (Math.hypot(u - q.c[0], v - q.c[1]) > q.reach || !inside(q.line, u, v)) continue;
-        z += q.depth(u, v, r) * smoothstep(0, q.wall, q.f.at(u, v));
+        const d = q.f.at(u, v);
+        if (q.groove) cut = Math.max(cut, grooveDrop(d, q.depth(u, v, r), q.groove));
+        else z += q.depth(u, v, r) * smoothstep(0, q.wall, d);
       }
-    return z;
+    return z + cut;
   };
 }
 
@@ -238,7 +253,11 @@ export function faceMesh(spec: FaceSpec): Mesh {
     // dichter dort, wo die Wand ansetzt und ausläuft: da kippt die Normale am schnellsten
     const n0 = resample(q.line, fine * 0.8, true);
     const l = area(n0) < 0 ? n0.reverse() : n0;
-    const list = [0.5, 0.03, -0.1, -0.22, -0.4, -0.6, -0.78, -0.9, -1].map((t) => (t === 0.5 ? 0.5 : t * q.wall)).concat(1.7, -q.wall - 0.6, -q.wall - 1.9);
+    const ex = q.groove ? q.groove.round * Math.sin(Math.atan(q.groove.steep)) : 0;
+    const steps = q.groove
+      ? [0.5, 0.02, -ex * 0.25, -ex * 0.5, -ex * 0.75, -ex, -(ex + q.wall) / 2, -q.wall]
+      : [0.5, 0.03 * q.wall, ...[-0.1, -0.22, -0.4, -0.6, -0.78, -0.9, -1].map((t) => t * q.wall)];
+    const list = steps.concat(1.7, -q.wall - 0.6, -q.wall - 1.9);
     for (const p of replicate([l], q.repeat ?? spec.repeat)) {
       tag++;
       for (const d of list) rings.push({ p: parallel(p, d), gap: fine * 0.55, exact: false, recess: true, late: d > 0.6 || d < -q.wall - 0.1, tag });
@@ -283,7 +302,9 @@ export function faceMesh(spec: FaceSpec): Mesh {
   // Ränder
   for (const [r, g] of [
     [spec.outer, 2.4],
-    [spec.outer - 2, 2.4],
+    [spec.outer - 0.7, 2.4],
+    [spec.outer - 1.5, 2.4],
+    [spec.outer - 2.6, 2.4],
     [spec.bore, 2],
   ] as const) {
     const n = Math.round((Math.PI * 2 * r) / g / spec.repeat) * spec.repeat;
@@ -458,13 +479,14 @@ export function rimProfile(s: RimSpec): ProfilePoint[] {
   const R = flangeRadius(s.inch);
   const w = s.J * 25.4 + 2 * FLANGE_TOP;
   const lip: Record<RimSpec["lip"], [number, number, boolean?][]> = {
-    // Styling 68: fast ebener Ring, der nach innen immer steiler wird, dann ein Absatz. Lage der
-    // Kante aus der Parallaxe, Neigung aus dem Helligkeitsverlauf über den Ring im Foto. Dahinter
-    // eine Kehle bis 25 mm Tiefe, dann das ansteigende Bett bis zum Grat bei 57 mm (aus der Nahaufnahme).
+    // Styling 68: Ring, der nach innen stetig steiler wird, dann ein Absatz. Aus dem Nahfoto über
+    // den ganzen Umfang: Innenkante r = 213,8 bei 6,6 mm Tiefe (Parallaxe); die Neigung aus dem
+    // Helligkeitsverlauf führt unabhängig davon auf dieselbe Stelle. Dahinter eine tiefe Kehle, das
+    // Bett ab 32 mm sauber (r = 205), sein Ende bei 54 mm (r = 193,5), dann Rille und Grat (r = 185).
     step: [
-      [0, 0.4], [-0.25, -0.8], [-0.9, -1.8], [-1.9, -2.35], [-3.4, -2.4], [-6, -2.15], [-9, -1.65], [-12, -0.95], [-15, 0.05], [-17.4, 1.2],
-      [-18.9, 2.4], [-19.8, 4.2], [-20.3, 7.4], [-20.9, 11.4], [-22.4, 15.8], [-25.4, 20.2], [-30, 24.4], [-34.4, 29.4], [-38.2, 36.6], [-41.6, 45.6], [-44.6, 54.4],
-      [-45.8, 57.4], [-45.4, 60], [-42.8, 66], [-41.2, 76], [-41, 84],
+      [0, 0.4], [-0.25, -0.8], [-0.9, -1.8], [-1.9, -2.35], [-3.2, -2.45], [-5, -2.18], [-7.6, -1.43], [-9.6, -0.77], [-11.6, 0.02], [-13.6, 0.92],
+      [-15.6, 1.93], [-17.6, 3.09], [-19.6, 4.46], [-21, 5.7], [-21.8, 7], [-22.15, 9], [-22.3, 13], [-22.5, 18.4], [-23.4, 23], [-25.4, 26.8], [-28, 29.6], [-30.8, 32.4],
+      [-34.2, 37.8], [-38.2, 45.8], [-41.7, 53.6], [-42.6, 56.4], [-44.6, 59], [-47.4, 59.4], [-48.9, 57.8], [-50.6, 57.2], [-52.2, 57.7], [-52.9, 60], [-51.6, 66], [-47, 75], [-42, 84],
     ],
     flush: [
       [0, 0.4], [-0.3, -1.2], [-1.2, -2.6], [-2.6, -3.3], [-4.6, -3.4], [-7, -2.7], [-9, -1.2], [-11, 2], [-12.6, 6.5],
@@ -518,7 +540,7 @@ export interface RimMeshes {
 export function rimMeshes(s: RimSpec, segments = 180): RimMeshes {
   const prof = refine(rimProfile(s), 4);
   const R = flangeRadius(s.inch);
-  const cut = prof.findIndex((p) => p.r < R - (s.lip === "deep" ? 25.5 : s.lip === "flush" ? 11 : 20.8));
+  const cut = prof.findIndex((p) => p.r < R - (s.lip === "deep" ? 25.5 : s.lip === "flush" ? 11 : 22.05));
   const behind: ProfilePoint[] = [
     { r: R - 17, z: -FLANGE_TOP - 0.5 },
     { r: R - 9, z: -FLANGE_TOP },

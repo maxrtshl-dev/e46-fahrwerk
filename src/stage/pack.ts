@@ -1,6 +1,6 @@
 // Fotopaket: Kulisse, freigestellte Karosserie und Kameradaten. Liegt nicht im öffentlichen
 // Repo – entweder neben der App (foto/<id>/…) oder einmal geladen im Browser gespeichert.
-import type { PhotoInfo, PhotoReference } from "./photoStage";
+import type { Axle, PhotoInfo, PhotoReference } from "./photoStage";
 
 export interface PhotoPack {
   info: PhotoInfo;
@@ -13,7 +13,7 @@ export interface PhotoPack {
 /** Inhalt einer Paketdatei (.json): Bilder als Data-URL. */
 export interface PackFile {
   format: "e46-foto";
-  photos: { info: PhotoInfo & { reference: PhotoReference }; plate: string; body: string; cap?: string; thumb?: string }[];
+  photos: { info: PhotoInfo & { reference: PhotoReference }; plate: string; body: string; cap?: string; thumb?: string; best?: Axle[] }[];
 }
 
 /** Eintrag für die Auswahl der Ansicht. */
@@ -21,6 +21,17 @@ export interface PhotoEntry {
   id: string;
   title: string;
   thumbUrl: string;
+  /** Nahaufnahme dieses Rads: zeigt nicht das ganze Auto. */
+  near?: Axle;
+  /** Achsen, deren Rad auf diesem Foto am größten zu sehen ist. */
+  best?: Axle[];
+}
+
+/** Foto zur Blickrichtung: das gewählte, beim Blick auf ein Rad das mit der besten Sicht darauf. */
+export function photoFor(list: PhotoEntry[], chosen: string, focus: Axle | "auto"): PhotoEntry | undefined {
+  const own = list.find((p) => p.id === chosen) ?? list[0];
+  if (focus === "auto") return own;
+  return list.find((p) => p.best?.includes(focus)) ?? (own?.near && own.near !== focus ? list.find((p) => !p.near) : own);
 }
 
 const DB = "e46-foto";
@@ -90,11 +101,11 @@ export const forgetPacks = () => cache.clear();
 /** Alle vorhandenen Ansichten: eigene aus dem Browser, sonst die neben der App. */
 export async function listPhotos(): Promise<PhotoEntry[]> {
   const own = (await stored())?.photos;
-  if (own?.length) return own.map((p) => ({ id: p.info.id, title: p.info.title ?? p.info.id, thumbUrl: p.thumb ?? p.plate }));
+  if (own?.length) return own.map((p) => ({ id: p.info.id, title: p.info.title ?? p.info.id, thumbUrl: p.thumb ?? p.plate, near: p.info.near, best: p.best }));
   try {
     const r = await fetch("./foto/liste.json");
     if (!r.ok || !/json/.test(r.headers.get("content-type") ?? "json")) return [];
-    const list = (await r.json()) as { id: string; title: string }[];
+    const list = (await r.json()) as Omit<PhotoEntry, "thumbUrl">[];
     return list.map((p) => ({ ...p, thumbUrl: `./foto/${p.id}/klein.jpg` }));
   } catch {
     return [];

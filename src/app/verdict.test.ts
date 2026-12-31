@@ -29,7 +29,7 @@ describe("Ergebnis in Klartext", () => {
     const vorn = get(run(serie), "aussen-front");
     expect(vorn.value).toMatch(/^≈ \d+ mm$/);
     expect(vorn.level).toBe("unbekannt");
-    expect(vorn.detail).toContain("±7 mm");
+    expect(vorn.detail).toContain("±5 mm");
     // 20-mm-Platte: auch im besten Fall steht der Reifen über
     const w = initialSetup.wheels;
     const breit = get(run({ ...serie, wheels: { ...w, front: { ...w.front, spacer: 30 } } }), "aussen-front");
