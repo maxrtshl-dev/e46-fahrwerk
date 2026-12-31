@@ -148,8 +148,9 @@ def dichter(c, A, B):
     return np.concatenate(o)
 
 
-def bordel(P, N, ring, r=1.6, tief=11.0, stufen=3, zu=True, flip=1):
-    """Kante umlegen: Rundung nach aussen in die Fuge, dann Flansch nach innen. ring = Randfolge (Material links)"""
+def bordel(P, N, ring, r=1.6, tief=11.0, stufen=3, zu=True, flip=1, flansch=None):
+    """Kante umlegen: Rundung nach aussen in die Fuge, dann Flansch nach innen. ring = Randfolge (Material links)
+    flansch(p) -> (Maske, Richtung): wo der Flansch nicht senkrecht zur Flaeche steht"""
     p = P[ring]
     n = N[ring]
     k = len(ring)
@@ -162,7 +163,13 @@ def bordel(P, N, ring, r=1.6, tief=11.0, stufen=3, zu=True, flip=1):
     for a in np.linspace(0, np.pi / 2, stufen + 1):
         V.append(p + r * (np.sin(a) * q + (np.cos(a) - 1) * n))
         M.append(np.sin(a) * q + np.cos(a) * n)
-    V.append(V[-1] - tief * n)
+    d = -n
+    if flansch is not None:
+        w, e = flansch(p)
+        d = np.where(w[:, None], e, d)
+        q = np.where(w[:, None], q - (q * e).sum(1)[:, None] * e, q)
+        q /= np.maximum(np.linalg.norm(q, axis=1, keepdims=True), 1e-9)
+    V.append(V[-1] + tief * d)
     M.append(q)
     m = len(V)
     F = []
@@ -199,7 +206,7 @@ def ringrichtung(P, N, F, ring):
     return -1 if v > 0 else 1
 
 
-def blech(teil, f, A, B, gebiet=None, saum=None, r=1.6, tief=11.0, spieg=True, uv=None, **k):
+def blech(teil, f, A, B, gebiet=None, saum=None, r=1.6, tief=11.0, spieg=True, uv=None, flansch=None, **k):
     """Flaeche + umgelegte Kante in ein Teil, rechts und gespiegelt links"""
     for P, N, F, ri, q in netz(f, A, B, gebiet, **k):
         teil.dazu(P, N, F, q)
@@ -207,7 +214,7 @@ def blech(teil, f, A, B, gebiet=None, saum=None, r=1.6, tief=11.0, spieg=True, u
             teil.dazu(*spiegel(P, N, F), q)
         if saum:
             for ring in ri:
-                V, M, G = bordel(P, N, ring, r, tief, flip=ringrichtung(P, N, F, ring))
+                V, M, G = bordel(P, N, ring, r, tief, flip=ringrichtung(P, N, F, ring), flansch=flansch)
                 teil.dazu(V, M, G)
                 if spieg:
                     teil.dazu(*spiegel(V, M, G))

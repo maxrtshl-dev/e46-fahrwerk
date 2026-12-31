@@ -31,6 +31,8 @@ const LABELS: Record<string, string> = {
   overhangFront: "Überhang vorn",
   fenderLateralFront: "VA Radlaufkante seitlich",
   fenderLateralRear: "HA Radlaufkante seitlich",
+  flangeFront: "VA Bördelkante",
+  flangeRear: "HA Bördelkante",
   innerStrutFront: "VA → Federbein",
   innerPerchFront: "VA → Federteller",
   innerRear: "HA → Dämpfer/Lenker",

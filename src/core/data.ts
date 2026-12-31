@@ -119,6 +119,9 @@ export interface E46Data {
     note: string;
     fenderLateralFront: Val;
     fenderLateralRear: Val;
+    /** Bördelkante: Breite des umgelegten Blechs am Radlauf. */
+    flangeFront: Val;
+    flangeRear: Val;
     innerStrutFront: Val;
     innerPerchFront: Val;
     innerRear: Val;

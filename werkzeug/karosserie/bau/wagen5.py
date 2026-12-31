@@ -346,7 +346,23 @@ class Wagen5(Wagen4):
             e = ort(ux(cx + (r - 10) * np.cos(np.radians(a))), b.h(np.clip(a, b.a0, b.a1)), 0)[:, 1]
             c, q = np.cos(np.radians(a)), np.sin(np.radians(a))
             R = lambda k, y: np.stack([cx + (r + k) * c, np.broadcast_to(y, a.shape), b.cz + (r + k) * q], 1)
-            P = np.stack([R(-1, e + 13), R(4, e + 20), R(9, e + 60), R(9, -640), R(2, -560), R(-40, y1), R(-210, y1), R(-r + 30, y1)])
+            # ueber dem Rad steigt die Schale nach innen an, sonst haette der Reifen beim Einfedern keinen Platz
+            g = lambda q: q * q * (3 - 2 * q)
+            k = g(np.clip((a - 28) / 34, 0, 1)) * g(np.clip((166 - a) / 34, 0, 1))
+            P = np.stack(
+                [
+                    R(-1, e + 13),
+                    R(4 + 3 * k, e + 20),
+                    R(9 + 6 * k, e + 34),
+                    R(9 + 25 * k, e + 64),
+                    R(9 + 47 * k, e + 95),
+                    R(9 + 52 * k, -640),
+                    R(2 + 42 * k, -575),
+                    R(-40 + 40 * k, y1),
+                    R(-210, y1),
+                    R(-r + 30, y1),
+                ]
+            )
             V, M, F = loft(P)
             m = np.array([cx, -690, b.cz])
             M = np.where(((m - V) * M).sum(1)[:, None] < 0, -M, M)
@@ -364,6 +380,31 @@ class Wagen5(Wagen4):
             y = ort(ux(x), b.h(a), 0)[:, 1]
             L[k] = dict(mitte=[b.cx, b.cz], kante=np.c_[x, y, z].round(1).tolist())
         return L
+
+    def radhausmass(s):
+        """Fuer die Freigangsrechnung: Innenseite der Ausstellung als Feld ueber Winkel und Abstand von der Kante, je Achse"""
+        from schnitt import schnitt
+
+        rho = np.array([0, 5, 10, 15, 20, 26, 33, 41, 50, 60, 72])
+        o = {}
+        for k, b in (('front', s.se.bv), ('rear', s.se.bh)):
+            a = np.arange(np.ceil(b.a0 / 5) * 5, b.a1, 5.0)
+            r = b.r(a)
+            Y = []
+            for q in rho:
+                x = b.cx + (r + q) * np.cos(np.radians(a))
+                z = b.cz + (r + q) * np.sin(np.radians(a))
+                Y.append(-s.fseite(ux(x), z)[:, 1])
+            Y[0] = -ort(ux(b.cx + r * np.cos(np.radians(a))), b.h(a), 0)[:, 1]
+            o[k] = dict(
+                mitte=[b.cx, b.cz],
+                winkel=a.tolist(),
+                radius=r.round(1).tolist(),
+                rho=rho.tolist(),
+                aussen=np.array(Y).T.round(1).tolist(),
+                schnitt=schnitt(s.T, b.cx, dict(mitte=[b.cx, b.cz], kante=s.radlauf()[k]['kante'])),
+            )
+        return o
 
     def rumpf(s):
         """dunkler Koerper im Inneren, damit durch Fugen nichts durchscheint, und Unterboden"""
@@ -521,5 +562,12 @@ if __name__ == '__main__':
         getattr(w, k)()
         print(k, round(time.time() - t, 1), end=' ', flush=True)
     schreibe(w.T, (sys.argv + [S + '/roh.bin'])[1], dict(radlauf=w.radlauf()))
+    if len(sys.argv) > 2:
+        import json
+
+        M = w.radhausmass()
+        with open(sys.argv[2], 'w') as f:
+            f.write('{\n' + ',\n'.join(f'"{k}": ' + json.dumps(v, separators=(',', ':')) for k, v in M.items()) + '\n}\n')
+        print('masse', sys.argv[2], round(time.time() - t, 1))
     for k, n in sorted(((sum(len(f) for f in v.F), k) for k, v in w.T.items()), reverse=True)[:14]:
         print(k, n)

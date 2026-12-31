@@ -147,12 +147,13 @@ def glatt1d(x, y, k, lam=1e4, rand=None, w=None):
     return lambda t: f(np.clip(t, a, b))
 
 
-def flanke_s(t):
-    """Verlauf der Radlaufausstellung: 1 an der Kante, flache Lippe, weich auslaufend"""
-    t = np.clip(t, 0, 1)
-    a = 0.16
-    q = np.clip((t - a) / (1 - a), 0, 1)
-    return 1 - (q**2 * (3 - 2 * q)) * 0.0 - (1 - (1 - q) ** 2.2 * (1 + 2.2 * q)) if False else (1 - q) ** 2 * (1 + 2 * q)
+LIPPE = 15.0  # senkrechter Streifen ueber der Radlaufkante, in den Fotos als schmales graues Band zu sehen
+
+
+def flanke_s(rho, w):
+    """Verlauf der Radlaufausstellung: 1 an der Kante, senkrechte Lippe, weich auslaufend"""
+    q = np.clip((rho - LIPPE) / (w - LIPPE), 0, 1)
+    return (1 - q) ** 2 * (1 + 2 * q)
 
 
 class Bogen:
@@ -305,7 +306,7 @@ def h_voll(S_, u, z, w=95.0):
         A = b.h(aa) - S_.basis_h(ue, ez)
         si = np.maximum(np.sin(np.radians(aa)), 0.05)
         wa = np.clip((S_.zs(ue) - 6 - ez) / si, 58, w)
-        h = h + np.where(rho < wa, A * flanke_s(np.maximum(rho, 0) / wa), 0)
+        h = h + np.where(rho < wa, A * flanke_s(np.maximum(rho, 0), wa), 0)
     return h
 
 

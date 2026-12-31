@@ -3,6 +3,7 @@ import type { E46Data } from "../core/data";
 import { req } from "../core/data";
 import { measuringRimJ, parseTireSize, sectionWidthOnRim } from "../core/tire";
 import { modelById, norm, sizeLabel, sizeKey } from "../db/tires";
+import type { TireSpec } from "../shape/tireShape";
 import type { StageState, StageWheel } from "../stage/photoStage";
 import type { CarStageState } from "../stage/car/stage";
 import type { Computed } from "./compute";
@@ -34,20 +35,27 @@ export function sectionWidth(s: Setup, axle: AxleKey): number | null {
   }
 }
 
-function wheel(s: Setup, c: Computed, axle: AxleKey): StageWheel | null {
+/** Reifen auf der eingestellten Felge, wie ihn die Formrechnung braucht. */
+export function tireSpec(s: Setup, axle: AxleKey): TireSpec | null {
   const w = s.wheels[axle];
-  let t;
   try {
-    t = parseTireSize(w.tire);
+    const t = parseTireSize(w.tire);
+    const model = modelById(s.tireModel[axle], w.tire);
+    return { widthMm: t.widthMm, aspect: t.aspect, rimInch: t.rimInch, rimJ: w.widthJ, measuringJ: norm(w.tire)?.measuringJ ?? measuringRimJ(t), sectionWidth: model?.width ?? undefined };
   } catch {
     return null;
   }
+}
+
+function wheel(s: Setup, c: Computed, axle: AxleKey): StageWheel | null {
+  const w = s.wheels[axle];
+  const tire = tireSpec(s, axle);
+  if (!tire) return null;
   const model = modelById(s.tireModel[axle], w.tire);
-  const measuringJ = norm(w.tire)?.measuringJ ?? measuringRimJ(t);
   return {
     design: s.design,
     finish: s.finish,
-    tire: { widthMm: t.widthMm, aspect: t.aspect, rimInch: t.rimInch, rimJ: w.widthJ, measuringJ, sectionWidth: model?.width ?? undefined },
+    tire,
     tireText: { size: sizeLabel(sizeKey(w.tire)), name: model ? model.model : "Sport" },
     et: w.et,
     spacer: w.spacer,

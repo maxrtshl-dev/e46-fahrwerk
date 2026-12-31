@@ -3,6 +3,7 @@ from felder import *
 import nase as NM
 
 SP = 2.1  # halbe Fugenbreite einschl. Rundung
+FLANSCH = 12.0  # Tiefe der umgelegten Kante, am Radlauf die Boerdelkante (Annahme)
 
 
 def schritte(a, b, h, fein=()):
@@ -173,7 +174,16 @@ class Wagen:
         )
         s.blech = geb
         T = s.teil('lack', 'seite')
-        blech(T, g, U, V, geb, saum=True, r=1.7, tief=12, um=True)
+
+        def flansch(p):
+            # Boerdelkante der Radlaeufe: waagerecht zur Wagenmitte
+            w = np.zeros(len(p), bool)
+            for b in (s.se.bv, s.se.bh):
+                a, r = b.pol(p[:, 0], p[:, 2])
+                w |= (a > b.a0 + 1) & (a < b.a1 - 1) & (abs(r - b.r(np.clip(a, b.a0, b.a1))) < 3)
+            return w, np.tile([0.0, 1.0, 0.0], (len(p), 1))
+
+        blech(T, g, U, V, geb, saum=True, r=1.7, tief=FLANSCH, um=True, flansch=flansch)
         s.U, s.V = U, V
         return geb
 

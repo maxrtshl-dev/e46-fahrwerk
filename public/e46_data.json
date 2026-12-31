@@ -422,6 +422,22 @@
       "tolerance": 7,
       "note": "Radlaufkante oben seitlich ab Radanlagefläche, + = außen – nachmessen"
     },
+    "flangeFront": {
+      "value": 12,
+      "unit": "mm",
+      "source": "übliche Breite, ungebördelt",
+      "confidence": "Annahme",
+      "tolerance": 4,
+      "note": "Bördelkante am Radlauf: wie weit das Blech innen umgelegt ist – messen; angelegt ≈ 3"
+    },
+    "flangeRear": {
+      "value": 12,
+      "unit": "mm",
+      "source": "übliche Breite, ungebördelt",
+      "confidence": "Annahme",
+      "tolerance": 4,
+      "note": "Bördelkante am Radlauf: wie weit das Blech innen umgelegt ist – messen; angelegt ≈ 3"
+    },
     "innerStrutFront": {
       "value": null,
       "unit": "mm",
