@@ -75,6 +75,6 @@ export function stageState(d: E46Data, s: Setup, c: Computed): StageState | null
 }
 
 /** Für die drehbare Bühne kommt die seitliche Lage der Radlaufkante dazu: sie bestimmt, wie weit das Rad heraussteht. */
-export function carState(d: E46Data, s: StageState): CarStageState {
-  return { ...s, fenderFront: d.fitment.fenderLateralFront.value ?? 84, fenderRear: d.fitment.fenderLateralRear.value ?? 85 };
+export function carState(d: E46Data, s: StageState, poses: CarStageState["poses"] | null = null): CarStageState {
+  return { ...s, fenderFront: d.fitment.fenderLateralFront.value ?? 84, fenderRear: d.fitment.fenderLateralRear.value ?? 85, poses: poses ?? undefined };
 }

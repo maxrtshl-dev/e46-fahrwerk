@@ -21,7 +21,9 @@ export function Slider({
   onActive,
   format,
   marks = [],
+  ticks = [],
   bad,
+  band,
 }: {
   label: string;
   value: number;
@@ -33,8 +35,12 @@ export function Slider({
   onActive?: (on: boolean) => void;
   format: (v: number) => string;
   marks?: Mark[];
+  /** Rastpunkte ohne Beschriftung. */
+  ticks?: number[];
   /** Bereich, der nicht zulässig ist: bis zu diesem Wert rot. */
   bad?: number;
+  /** Farbband statt Füllung. */
+  band?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const drag = useRef(false);
@@ -43,6 +49,7 @@ export function Slider({
     let r = Math.round(v / step) * step;
     // Marken rasten leicht ein
     for (const m of marks) if (Math.abs(v - m.value) < (max - min) * 0.012) r = m.value;
+    for (const m of ticks) if (Math.abs(v - m) < (max - min) * 0.025) r = m;
     return Number(Math.min(max, Math.max(min, r)).toFixed(4));
   };
   const at = (x: number) => {
@@ -85,10 +92,13 @@ export function Slider({
           onActive?.(false);
         }}
       >
-        <div className="slider-track">
+        <div className={band ? "slider-track is-band" : "slider-track"} style={band ? { background: band } : undefined}>
           {bad !== undefined && <span className="slider-bad" style={{ width: left(bad) }} />}
-          <span className="slider-fill" style={{ width: left(value) }} />
+          {!band && <span className="slider-fill" style={{ width: left(value) }} />}
         </div>
+        {ticks.map((t) => (
+          <span key={t} className="slider-tick" style={{ left: left(t) }} />
+        ))}
         {marks.map((m) => (
           <span key={m.label} className="slider-tick" style={{ left: left(m.value) }} />
         ))}

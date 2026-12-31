@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Computed } from "../../app/compute";
-import { camber } from "../../app/stageState";
+import { camber, type AxleKey } from "../../app/stageState";
 import { useSetup } from "../../app/store";
 import type { E46Data } from "../../core/data";
 import { defaultStaticRadius, parseTireSize } from "../../core/tire";
@@ -26,7 +26,7 @@ export function matchTire(inch: number, widthJ: number, current: string): string
 
 const radius = (tire: string) => Math.round(defaultStaticRadius(parseTireSize(tire), TIRE_DEFLECTION_DEFAULT));
 
-export function WheelPanel({ d, c }: { d: E46Data; c: Computed }) {
+export function WheelPanel({ d, c, onAxle }: { d: E46Data; c: Computed; onAxle: (a: AxleKey) => void }) {
   const s = useSetup();
   const [same, setSame] = useState(false);
   const inch = parseTireSizeSafe(s.wheels.front.tire);
@@ -73,6 +73,7 @@ export function WheelPanel({ d, c }: { d: E46Data; c: Computed }) {
       }
       s.setWheel(x, next);
     }
+    if (!same) onAxle(a);
   };
   return (
     <>

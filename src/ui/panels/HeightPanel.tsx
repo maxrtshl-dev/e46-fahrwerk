@@ -1,4 +1,5 @@
 import type { Computed } from "../../app/compute";
+import type { AxleKey } from "../../app/stageState";
 import { baseData, measuredVal, useSetup } from "../../app/store";
 import type { E46Data } from "../../core/data";
 import { req } from "../../core/data";
@@ -7,13 +8,11 @@ import { NumField } from "../NumField";
 
 const NAMES: Record<string, string> = { "Ist-Zustand": "Ist", "Serie Sportfahrwerk": "Sportfahrwerk", "K · Keil": "Keil", "Bruder (eingetragen)": "Bruder" };
 
-export function HeightPanel({ d, c, onLive }: { d: E46Data; c: Computed; onLive: (on: boolean) => void }) {
+export function HeightPanel({ d, c, onLive, onAxle }: { d: E46Data; c: Computed; onLive: (on: boolean) => void; onAxle: (a: AxleKey) => void }) {
   const s = useSetup();
   const stock = { front: req(d.vehicle.stockHeightFront), rear: req(d.vehicle.stockHeightRear) };
   const min = { front: req(d.limits.minHeightFront), rear: req(d.limits.minHeightRear) };
   const rear = s.heightRear ?? stock.rear;
-  const setF = (v: number) => s.set({ heightFront: v });
-  const setR = (v: number) => s.set({ heightRear: v });
   const line = (v: number, st: number, m: number) => {
     const low = st - v;
     const a = Math.abs(low) < 0.5 ? "Serienhöhe" : `${de(Math.abs(low))} mm ${low > 0 ? "tiefer" : "höher"} als Serie`;
@@ -32,7 +31,10 @@ export function HeightPanel({ d, c, onLive }: { d: E46Data; c: Computed; onLive:
       />
       {(["front", "rear"] as const).map((a) => {
         const v = a === "front" ? s.heightFront : rear;
-        const set = a === "front" ? setF : setR;
+        const set = (x: number) => {
+          s.set(a === "front" ? { heightFront: x } : { heightRear: x });
+          onAxle(a);
+        };
         return (
           <section key={a} className="tune">
             <header>

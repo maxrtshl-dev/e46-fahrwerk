@@ -45,7 +45,12 @@ class Wagen4(Wagen3):
         zj = np.where(u > ue, ze + (583 - ze) * hs_((u - ue) / 300), np.interp(u, *hf[np.argsort(hf[:, 0])].T))
         s.zfuge = lambda q: np.interp(UE - np.asarray(q, float), U, zj)
         A0 = ort(u, hh(u, zj) - 1.0, zj - SP)
-        dichte = lambda h, z: ort(u, h(u), z(u))
+
+        def dichte(h, z, bund=1.0):
+            """Reihe aus h und z; am Radlauf buendig mit der Ausstellung des Seitenteils"""
+            g = bund * radlaufnah(se, se.bh, u, z(u))
+            return ort(u, h(u) * (1 - g) + h_voll(se, u, z(u)) * g, z(u))
+
         A1 = dichte(
             k([0, 0, 0, 0, 3, 8, 16, 23, 28, 20, 12, 6, 3, 1, 0]), k([531, 527, 526, 529, 535, 541, 547, 552, 555, 553, 551, 552, 554, 556, 557])
         )
@@ -64,14 +69,17 @@ class Wagen4(Wagen3):
         A5 = dichte(
             k([-34, -34, -34, -34, -34, -34, -34, -35, -37, -42, -49, -52, -54, -56, -57]),
             k([192, 192, 193, 196, 201, 206, 212, 217, 221, 219, 217, 217, 218, 220, 221]),
+            0.6,
         )
         A6 = dichte(
             k([-56, -56, -57, -60, -65, -70, -76, -81, -84, -86, -86, -84, -84, -85, -86]),
             k([170, 171, 173, 177, 181, 184, 186, 188, 190, 195, 201, 204, 206, 207, 207]),
+            0.25,
         )
         A7 = dichte(
             k([-110, -110, -112, -116, -120, -126, -132, -138, -144, -150, -160, -170, -180, -190, -200]),
             k([178, 179, 181, 185, 189, 193, 196, 199, 202, 205, 211, 214, 216, 217, 217]),
+            0,
         )
         rr = lambda a: (lambda q: np.full(np.shape(q), float(a)))
         PF = s.sh = Reihen(

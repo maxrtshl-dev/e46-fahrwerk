@@ -551,6 +551,27 @@ export function rimMeshes(s: RimSpec, segments = 180): RimMeshes {
   return { lip: revolve(prof.slice(0, cut + 1), segments), barrel: revolve(prof.slice(cut), segments), back: revolve(refine(behind, 3), segments) };
 }
 
+/**
+ * Stern dort kappen, wo seine Speichen durch das Felgenbett in die Luftkammer ragen würden. Von außen
+ * liegt das ohnehin hinter dem Bett, im Schnitt durch das Rad sähe man es.
+ */
+export function tuckIn(face: Mesh, s: RimSpec, slack = 2.5): Mesh {
+  const DEPTH = 100;
+  const top = new Float32Array(DEPTH + 1);
+  const p = refine(rimProfile(s), 4);
+  for (const q of p) for (let i = Math.max(0, Math.floor(-q.z) - 1); i <= Math.min(DEPTH, Math.ceil(-q.z) + 1); i++) top[i] = Math.max(top[i]!, q.r);
+  const pos = face.pos.slice();
+  for (let k = 0; k < pos.length; k += 3) {
+    const r = Math.hypot(pos[k]!, pos[k + 1]!);
+    const limit = top[Math.min(DEPTH, Math.max(0, Math.round(-pos[k + 2]!)))]! + slack;
+    if (limit > slack && r > limit) {
+      pos[k]! *= limit / r;
+      pos[k + 1]! *= limit / r;
+    }
+  }
+  return { ...face, pos };
+}
+
 // ------------------------------------------------------------------ Kleinteile
 
 /** Radschraube SW17 mit Kegel, Kopf nach außen. Ursprung am Sitz. */

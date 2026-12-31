@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Mesh } from "./mesh";
 import { area } from "./curve";
 import { designIds, fitDesign, wheelDesign } from "./wheelDesigns";
-import { edgeDrop, edgeReach, faceMesh, FLANGE_TOP, rimMeshes } from "./wheelShape";
+import { edgeDrop, edgeReach, faceMesh, FLANGE_TOP, rimMeshes, tuckIn } from "./wheelShape";
 import { flangeRadius } from "./rimNorm";
 import { windingAgrees } from "./tireShape.test";
 
@@ -26,6 +26,24 @@ const areaXY = (m: Mesh) => {
   }
   return a;
 };
+
+describe("Stern im Felgenbett", () => {
+  it("kappt die Speichen am Bett, die Sichtfläche bleibt", () => {
+    for (const id of ["styling68", "styling193"]) {
+      const d = wheelDesign(id);
+      const f = fitDesign(d, 17, 7.5 * 12.7 + FLANGE_TOP - 41);
+      const m = faceMesh({ ...f.face, spacing: 8 });
+      const t = tuckIn(m, { inch: 17, J: 7.5, lip: d.lip, lipDepth: f.lipDepth });
+      let moved = 0;
+      for (let k = 0; k < m.pos.length; k += 3) {
+        const by = Math.hypot(m.pos[k]! - t.pos[k]!, m.pos[k + 1]! - t.pos[k + 1]!);
+        if (by > 0.01) moved++;
+        if (m.nor[k + 2]! > 0.35) expect(by).toBeLessThan(0.01);
+      }
+      expect(moved).toBeGreaterThan(0);
+    }
+  });
+});
 
 describe("Fensterkante", () => {
   const w = { depth: 23, round: 3, steep: 4.6 };

@@ -131,6 +131,19 @@ function sheet(f: ArchField, i: number, top: number, pose: ArchPose): { p: Vec3;
 /** Blechpunkt in der Ebene durch die Radachse: Lage entlang der Achse und Halbmesser. */
 const meridian = (p: Vec3, cg: number, sg: number): [number, number] => [p[1] * cg - p[2] * sg, Math.hypot(p[0], p[1] * sg + p[2] * cg)];
 
+/** Winkel der Ebene durch die Radachse, in der ein Punkt liegt: 0 = vorn, 90 = oben. */
+export function planeAngle(p: Vec3, camberDeg: number): number {
+  const g = toRad(camberDeg);
+  return (Math.atan2(p[1] * Math.sin(g) + p[2] * Math.cos(g), p[0]) * 180) / Math.PI;
+}
+
+/** Aus der Ebene durch die Radachse zurück in den Raum. q: seitlich entlang der Achse, Halbmesser. */
+export function fromPlane(deg: number, camberDeg: number, q: readonly [number, number]): Vec3 {
+  const [w, g] = [toRad(deg), toRad(camberDeg)];
+  const up = Math.sin(w) * q[1];
+  return [Math.cos(w) * q[1], q[0] * Math.cos(g) + up * Math.sin(g), -q[0] * Math.sin(g) + up * Math.cos(g)];
+}
+
 /** Berührt der Reifen das Blech? Nur die Frage ja oder nein, dafür schnell. */
 export function touches(f: ArchField, profile: Profile, pose: ArchPose, from = 0, to = 180): boolean {
   const top = topIndex(f);
@@ -167,13 +180,7 @@ export function archGap(f: ArchField, profile: Profile, pose: ArchPose, from = 0
     const flat = pts.map(({ p }) => meridian(p, cg, sg));
     // schon radial weiter weg als die bisher engste Stelle
     if (best && Math.min(...flat.map((q) => q[1])) - reach > best.gap) continue;
-    const back = (k: number, q: readonly [number, number]): Vec3 => {
-      const p = pts[k]!.p;
-      const w = p[1] * sg + p[2] * cg;
-      const l = Math.hypot(p[0], w) || 1;
-      const [ex, ew] = [p[0] / l, w / l];
-      return [ex * q[1], q[0] * cg + ew * q[1] * sg, -q[0] * sg + ew * q[1] * cg];
-    };
+    const back = (k: number, q: readonly [number, number]): Vec3 => fromPlane(planeAngle(pts[k]!.p, pose.camberDeg), pose.camberDeg, q);
     // Punkte, die im Reifen stecken: der tiefste zählt
     let hit = false;
     flat.forEach((p, k) => {
@@ -203,6 +210,46 @@ export function archGap(f: ArchField, profile: Profile, pose: ArchPose, from = 0
   }
   if (!best) throw new Error("Radlauf: keine Punkte im gewählten Bereich");
   return best;
+}
+
+export interface ArchCut {
+  /** Kürzester Abstand in dieser Ebene. */
+  gap: ArchGap;
+  /** So weit liegt die breiteste Stelle des Reifens innerhalb der Radlaufkante; negativ = steht über. */
+  side: number;
+  /** So weit liegt die Kante radial über der Lauffläche; negativ = der Reifen taucht hinter die Kante. */
+  over: number;
+  /** Radlaufkante in der Ebene: seitlich, Halbmesser. */
+  edge: [number, number];
+  /** Breiteste Stelle des Reifens außen und Scheitel der Lauffläche. */
+  widest: [number, number];
+  crown: number;
+}
+
+/** Radlauf in genau einer Ebene durch die Radachse. Zwischen den Stützstellen wird gemittelt. */
+export function archAt(f: ArchField, profile: Profile, pose: ArchPose, deg: number): ArchCut {
+  const top = topIndex(f);
+  const g = toRad(pose.camberDeg);
+  const [cg, sg] = [Math.cos(g), Math.sin(g)];
+  const n = f.winkel.length;
+  const at = f.winkel.map((_, i) => planeAngle(sheet(f, i, top, { ...pose, flange: 0 })[0]!.p, pose.camberDeg));
+  let i = 0;
+  while (i < n - 2 && at[i + 1]! < deg) i++;
+  const t = Math.min(1, Math.max(0, (deg - at[i]!) / (at[i + 1]! - at[i]!)));
+  const mix = (a: number, b: number) => a + (b - a) * t;
+  const angle = mix(f.winkel[i]!, f.winkel[i + 1]!);
+  // erste Zeile hält den Bezug oben, zweite ist die gesuchte Stelle
+  const one: ArchField = {
+    ...f,
+    winkel: [90, angle],
+    radius: [f.radius[top]!, mix(f.radius[i]!, f.radius[i + 1]!)],
+    aussen: [f.aussen[top]!, f.aussen[i]!.map((y, k) => mix(y, f.aussen[i + 1]![k]!))],
+  };
+  const gap = archGap(one, profile, pose, angle - 1e-6, angle + 1e-6);
+  const edge = meridian(sheet(one, 1, 0, { ...pose, flange: 0 })[0]!.p, cg, sg);
+  const wide = profile.reduce((b, q) => (q[0] > b[0] ? q : b));
+  const crown = Math.max(...profile.map((q) => q[1]));
+  return { gap: { ...gap, angle: deg }, side: edge[0] - wide[0], over: edge[1] - crown, edge, widest: [wide[0], wide[1]], crown };
 }
 
 export interface Contact {

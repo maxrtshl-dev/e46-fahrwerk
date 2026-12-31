@@ -60,7 +60,7 @@ export class Orbit {
   private vEl = 0;
   private held = false;
   private last = 0;
-  private trip: { from: Pose; to: Pose; blend: number; hold: number; detail: Detail | null; t0: number; ms: number } | null = null;
+  private trip: { from: Pose; to: Pose; blend: number; hold: number; detail: Detail | null; t0: number; ms: number; free?: boolean } | null = null;
   /** Ausschnitt, auf den der Blick gerade zeigt, und wie stark (0…1). */
   private detail: Detail | null = null;
   private hold = 0;
@@ -76,7 +76,8 @@ export class Orbit {
   grab() {
     this.held = true;
     this.vAz = this.vEl = 0;
-    if (this.trip) this.finishTrip();
+    // Fahrt läuft weiter, aber drehen darf ab jetzt der Finger
+    if (this.trip) this.trip.free = true;
   }
   private finishTrip() {
     const t = this.trip;
@@ -110,7 +111,7 @@ export class Orbit {
     this.vEl = clamp(this.vEl, -120, 120);
   }
   zoomBy(f: number) {
-    if (this.trip) this.finishTrip();
+    if (this.trip) this.trip.free = true;
     this.pose.zoom = clamp(this.pose.zoom * f, this.goal ? 0.28 : ZOOM_MIN, ZOOM_MAX);
   }
 
@@ -138,21 +139,23 @@ export class Orbit {
     if (t) {
       const q = t.ms <= 0 ? 1 : clamp((now - t.t0) / t.ms, 0, 1);
       const k = ease(q);
-      this.pose.az = t.from.az + (t.to.az - t.from.az) * k;
-      this.pose.el = t.from.el + (t.to.el - t.from.el) * k;
-      this.pose.zoom = t.from.zoom * Math.pow(t.to.zoom / t.from.zoom, k);
+      if (!t.free) {
+        this.pose.az = t.from.az + (t.to.az - t.from.az) * k;
+        this.pose.el = t.from.el + (t.to.el - t.from.el) * k;
+        this.pose.zoom = t.from.zoom * Math.pow(t.to.zoom / t.from.zoom, k);
+      }
       const goal = this.look === "auto" ? 0 : 1;
       this.near = t.blend + (goal - t.blend) * k;
       this.wheelX = this.tripX.from + (this.tripX.to - this.tripX.from) * k;
       this.hold = t.hold + ((this.goal ? 1 : 0) - t.hold) * k;
       if (this.goal && t.detail) this.detail = blend(t.detail, this.goal, k);
       if (q >= 1) this.finishTrip();
-      return true;
+      if (!t.free) return true;
     }
     if (this.held) return true;
     if (Math.abs(this.vAz) < 0.6 && Math.abs(this.vEl) < 0.6) {
       this.vAz = this.vEl = 0;
-      return false;
+      return !!t;
     }
     this.pose.az += (this.vAz * dt) / 1000;
     this.pose.el = clamp(this.pose.el + (this.vEl * dt) / 1000, EL_MIN, EL_MAX);
@@ -162,11 +165,13 @@ export class Orbit {
     return true;
   }
 
-  /** Ausschnitt nachführen, wenn sich Höhe oder Rad ändern; keine Fahrt. */
-  follow(detail: Detail) {
+  /** Ausschnitt nachführen, wenn sich Höhe, Rad oder Schnittstelle ändern; keine Fahrt. */
+  follow(detail: Detail, dEl = 0) {
     if (!this.goal) return;
     this.goal = detail;
     if (!this.trip) this.detail = detail;
+    if (this.trip) this.trip.to.el = clamp(this.trip.to.el + dEl, EL_MIN, EL_MAX);
+    else this.pose.el = clamp(this.pose.el + dEl, EL_MIN, EL_MAX);
   }
 
   get moving() {

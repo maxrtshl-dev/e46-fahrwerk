@@ -35,6 +35,13 @@ const paths: Record<string, ReactNode> = {
       <path d="m8.8 12 2.3 2.3 4.2-4.6" />
     </>
   ),
+  schnitt: (
+    <>
+      <path d="M5 20V9.500A5.500 5.500 0 0 1 10.500 4H20" />
+      <rect x="9.500" y="8.500" width="8.500" height="11.500" rx="2.200" />
+      <path d="M9.500 13.500H18" />
+    </>
+  ),
   mehr: (
     <>
       <circle cx="5.5" cy="12" r="1.1" fill="currentColor" />

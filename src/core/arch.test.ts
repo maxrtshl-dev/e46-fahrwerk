@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { archGap, contactTravel, coverage, type ArchField, type ArchPose, type Profile } from "./arch";
+import { archAt, archGap, contactTravel, coverage, fromPlane, planeAngle, type ArchField, type ArchPose, type Profile } from "./arch";
 
 /** Kreisrunder Radlauf, senkrechte Haut: Halbmesser 330, Außenhaut bei y = 900. */
 const round = (skin = (_rho: number) => 900): ArchField => {
@@ -55,6 +55,35 @@ describe("archGap", () => {
   it("Punkte an Blech und Reifen liegen genau den Abstand auseinander", () => {
     const g = archGap(round((r) => 900 - r * 0.6), box, pose({ height: 322, edge: 75, camberDeg: -1.5, flange: 10 }));
     expect(Math.hypot(...g.body.map((v, i) => v - g.tire[i]!))).toBeCloseTo(g.gap, 1);
+  });
+});
+
+describe("archAt", () => {
+  it("Maße in einer Ebene: seitlich, nach oben, kürzester Weg", () => {
+    const c = archAt(round(), box, pose(), 90);
+    expect(c.side).toBeCloseTo(20, 6);
+    expect(c.over).toBeCloseTo(20, 6);
+    expect(c.gap.gap).toBeCloseTo(Math.hypot(20, 20), 5);
+  });
+
+  it("trifft die engste Stelle rundum genau so eng wie archGap", () => {
+    const p = pose({ height: 322, edge: 70, camberDeg: -1.5, flange: 12 });
+    const f = round((r) => 900 - r * 0.6);
+    const g = archGap(f, box, p);
+    const deg = planeAngle(g.body, p.camberDeg);
+    expect(archAt(f, box, p, deg).gap.gap).toBeCloseTo(g.gap, 2);
+    for (let a = 45; a <= 135; a += 7) expect(archAt(f, box, p, a).gap.gap).toBeGreaterThan(g.gap - 0.05);
+  });
+
+  it("zwischen den Stützstellen läuft das Ergebnis stetig", () => {
+    const at = (a: number) => archAt(round(), box, pose({ height: 310, flange: 12 }), a).gap.gap;
+    for (let a = 60; a < 120; a += 0.5) expect(Math.abs(at(a + 0.5) - at(a))).toBeLessThan(0.6);
+  });
+
+  it("Ebene und Raum passen zusammen", () => {
+    const p = fromPlane(63, -2.2, [41, 317]);
+    expect(planeAngle(p, -2.2)).toBeCloseTo(63, 9);
+    expect(Math.hypot(...p)).toBeCloseTo(Math.hypot(41, 317), 9);
   });
 });
 

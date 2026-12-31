@@ -4,6 +4,12 @@
 export const CLEARANCE_GREEN_ABOVE = 10; // mm
 export const CLEARANCE_RED_BELOW = 3; // mm
 
+/**
+ * So viel federt ein Rad auf schlechter Straße üblicherweise ein, mm. Annahme, gilt nur, solange der
+ * eigene Weg bis zum Anschlagpuffer nicht gemessen ist.
+ */
+export const BUMP_USUAL = 60; // mm
+
 /** SPEC 7.6: Abstand zur Mindesthöhe unter diesem Wert = gelb. */
 export const LEGAL_MARGIN_WARN = 3; // mm
 

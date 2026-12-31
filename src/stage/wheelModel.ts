@@ -1,6 +1,6 @@
 // Rad für die Bühne: Netze aus src/shape, Materialien, Lage am Fahrzeug.
 import * as THREE from "three";
-import { boltMesh, capMesh, discMesh, faceMesh, FLANGE_TOP, rimMeshes, studMesh, valveMesh } from "../shape/wheelShape";
+import { boltMesh, capMesh, discMesh, faceMesh, FLANGE_TOP, rimMeshes, studMesh, tuckIn, valveMesh, type RimSpec } from "../shape/wheelShape";
 import { fitDesign, wheelDesign } from "../shape/wheelDesigns";
 import { merge, turned, type Mesh } from "../shape/mesh";
 import { flangeRadius } from "../shape/rimNorm";
@@ -189,8 +189,9 @@ export function buildWheel(s: WheelSpec, u: LightUniforms, capTexture?: THREE.Te
   const mount = (J * 25.4) / 2 + FLANGE_TOP - s.et;
   const rim = remember(rimCache, [design.id, inch, J, mount.toFixed(1), s.detail].join("|"), () => {
     const f = fitDesign(design, inch, mount);
-    const r = rimMeshes({ inch, J, lip: design.lip, lipDepth: f.lipDepth }, Math.round(60 + 120 * s.detail));
-    return { face: faceMesh({ ...f.face, spacing: 4.2 / Math.max(0.35, s.detail) }), ...r, cap: f.cap, bolt: f.bolt, lipDepth: f.lipDepth };
+    const bed: RimSpec = { inch, J, lip: design.lip, lipDepth: f.lipDepth };
+    const r = rimMeshes(bed, Math.round(60 + 120 * s.detail));
+    return { face: tuckIn(faceMesh({ ...f.face, spacing: 4.2 / Math.max(0.35, s.detail) }), bed), ...r, cap: f.cap, bolt: f.bolt, lipDepth: f.lipDepth };
   });
   const tire = remember(tireCache, JSON.stringify([s.tire, s.staticRadius, s.camberDeg.toFixed(1), s.detail]), () => {
     const shape = tireShape(s.tire);

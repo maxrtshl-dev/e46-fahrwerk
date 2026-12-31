@@ -46,6 +46,12 @@ export function ampelWithin(gap: number, tol: number): Ampel {
   return ampel(gap) === "rot" ? "gelb" : "unbekannt";
 }
 
+/** Wie `ampelWithin`, aber ohne „offen“: Was je nach wahrem Maß passt oder nicht passt, ist knapp. */
+export function ampelRange(low: number, high: number): Ampel {
+  if (ampel(high) === "rot") return "rot";
+  return ampel(low) === "gruen" ? "gruen" : "gelb";
+}
+
 export interface WheelGeometry {
   tireRadius: number; // unbelastet
   rim: LateralEdges; // inkl. Horn

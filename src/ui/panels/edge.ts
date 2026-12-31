@@ -23,9 +23,15 @@ export function edgeOf(d: E46Data, a: AxleKey): FenderEdge | null {
   return { value: v.value, known, tolerance: known ? 0 : (v.tolerance ?? 7) };
 }
 
-/** Wie weit das Felgenhorn oben hinter der Kotflügelkante steht; negativ = steht darüber hinaus. */
-export function flush(edge: number, w: WheelSetup, camberDeg: number): number {
+/** Oberste Stelle des äußeren Felgenhorns, seitlich ab Radanlagefläche. */
+function hornTop(w: WheelSetup, camberDeg: number): number {
   const inch = Number(/R\s*(\d{2})/.exec(w.tire)?.[1] ?? 17);
   const horn = rimEdgesWithHorn({ widthJ: w.widthJ, et: w.et, spacer: w.spacer, hornWidth: HORN_WIDTH_DEFAULT }).outer;
-  return edge - (horn + flangeRadius(inch) * Math.sin((camberDeg * Math.PI) / 180));
+  return horn + flangeRadius(inch) * Math.sin((camberDeg * Math.PI) / 180);
 }
+
+/** Wie weit das Felgenhorn oben hinter der Kotflügelkante steht; negativ = steht darüber hinaus. */
+export const flush = (edge: number, w: WheelSetup, camberDeg: number): number => edge - hornTop(w, camberDeg);
+
+/** Umkehrung: aus dem Abstand Felgenhorn → Kotflügelkante am montierten Rad die Lage der Kante. */
+export const edgeFromHorn = (gap: number, w: WheelSetup, camberDeg: number): number => gap + hornTop(w, camberDeg);

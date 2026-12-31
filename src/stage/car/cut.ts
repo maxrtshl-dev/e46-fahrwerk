@@ -22,12 +22,6 @@ export interface CutSpec {
 /** Ebene ohne Wirkung. */
 export const NO_CUT = () => new THREE.Vector4(0, 0, 0, 1);
 
-/** Von wo man auf den Schnitt schaut: 1 = von vorn, −1 = von hinten. Die Schnittstelle bleibt immer stehen. */
-export function cutFrom(c: CutSpec): 1 | -1 {
-  if (Math.abs(c.angle - 90) < 4) return c.axle === "front" ? 1 : -1;
-  return c.angle > 90 ? 1 : -1;
-}
-
 /** Radiale Richtung zur Stelle am Radlauf; out = Radachse nach außen. */
 export function radial(out: THREE.Vector3, deg: number): THREE.Vector3 {
   const a = (deg * Math.PI) / 180;
@@ -36,13 +30,12 @@ export function radial(out: THREE.Vector3, deg: number): THREE.Vector3 {
   return fwd.multiplyScalar(Math.cos(a)).addScaledVector(up, Math.sin(a));
 }
 
-/** Schnittebene durch die Radachse: xyz = Normale zur weggenommenen Seite, w = Abstand. */
+/** Schnittebene durch die Radachse: xyz = Normale zur weggenommenen Seite (immer vorn), w = Abstand. */
 export function cutPlane(center: THREE.Vector3, out: THREE.Vector3, c: CutSpec, into: THREE.Vector4): THREE.Vector4 {
   const r = radial(out, c.angle);
   const n = new THREE.Vector3().crossVectors(out, r).normalize();
-  // oben am Radlauf zeigt die Normale nach vorn (von vorn gesehen) oder nach hinten
   const f = new THREE.Vector3(Math.sin((c.angle * Math.PI) / 180), 0, -Math.cos((c.angle * Math.PI) / 180));
-  if (n.dot(f) * cutFrom(c) < 0) n.negate();
+  if (n.dot(f) < 0) n.negate();
   return into.set(n.x, n.y, n.z, n.dot(center));
 }
 
@@ -299,6 +292,8 @@ export class BodyCut {
     strokes.end();
 
     const count = segs.length / 4;
+    this.fan.setDrawRange(0, count * 3);
+    if (!count) return; // Ebene steht noch vor dem Wagen
     if (this.corners.length < count * 9) {
       this.fan.dispose();
       this.corners = new Float32Array(Math.ceil(count * 1.6) * 9);
@@ -318,7 +313,6 @@ export class BodyCut {
       }
     }
     this.fan.getAttribute("position").needsUpdate = true;
-    this.fan.setDrawRange(0, count * 3);
     this.cover.matrix.makeBasis(e1, e2, n).setPosition(o.addScaledVector(n, LIFT.fill));
     this.cover.matrixWorldNeedsUpdate = true;
   }
@@ -345,6 +339,9 @@ const VANE: Tone = [0.05, 0.048, 0.046];
 const STEEL: Tone = [0.23, 0.235, 0.245];
 const BALL: Tone = [0.6, 0.62, 0.65];
 const PLATE: Tone = [0.62, 0.64, 0.67];
+/** Luftkammer: Reifenseele und Bett von innen. */
+const LINER: Tone = [0.045, 0.046, 0.05];
+const LINER_RIM: Tone = [0.16, 0.165, 0.175];
 
 /** Bremsscheibe, belüftet: zwei Reibringe, Topf. Nur Darstellung, Maße wie im 3D-Netz. */
 const brake = (R: number): P[][] => [
@@ -376,12 +373,53 @@ class Faces {
     }
     for (const t of THREE.ShapeUtils.triangulateShape(pts, [])) this.idx.push(base + t[0]!, base + t[1]!, base + t[2]!);
   }
-  geometry(): THREE.BufferGeometry {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(this.pos), 3));
-    g.setAttribute("color", new THREE.BufferAttribute(new Float32Array(this.col), 3));
-    g.setIndex(this.idx);
-    return g;
+}
+/** Netz mit fertiger Farbe je Punkt. */
+function painted(f: { pos: number[]; col: number[]; idx: number[] }): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(f.pos), 3));
+  g.setAttribute("color", new THREE.BufferAttribute(new Float32Array(f.col), 3));
+  g.setIndex(f.idx);
+  return g;
+}
+
+/**
+ * Innenwand der Luftkammer hinter der Schnittebene: halbe Umdrehung von Bett oder Reifenseele.
+ * Ein Streiflicht aus Blickrichtung lässt die Höhlung erkennen, nach hinten wird sie dunkel.
+ */
+class Hollow {
+  readonly pos: number[] = [];
+  readonly col: number[] = [];
+  readonly idx: number[] = [];
+  /** from: Richtung der Schnittstelle im Radsystem (rad), n: Normale der Ebene zur Kamera, floor: tiefste Stelle über dem Aufstand. */
+  constructor(
+    private readonly from: number,
+    private readonly n: THREE.Vector3,
+    private readonly floor: number,
+  ) {}
+  /** inward: Wand zeigt zur Radachse (Reifen) statt von ihr weg (Bett). */
+  add(p: P[], tone: Tone, dy: number, inward: boolean, depth: number) {
+    const seg = 40;
+    // die Hälfte, die hinter der Ebene liegt
+    const dir = -Math.sin(this.from) * this.n.x + Math.cos(this.from) * this.n.y < 0 ? 1 : -1;
+    const base = this.pos.length / 3;
+    for (let j = 0; j <= seg; j++) {
+      const a = this.from + (dir * Math.PI * j) / seg;
+      const [ca, sa] = [Math.cos(a), Math.sin(a)];
+      p.forEach(([x, r], i) => {
+        const [q, t] = [p[Math.max(0, i - 1)]!, p[Math.min(p.length - 1, i + 1)]!];
+        const l = Math.hypot(t[0] - q[0], t[1] - q[1]) || 1;
+        const nr = ((inward ? 1 : -1) * (t[0] - q[0])) / l;
+        const facing = Math.max(0, nr * (ca * this.n.x + sa * this.n.y));
+        const behind = -r * (ca * this.n.x + sa * this.n.y);
+        const k = (0.22 + 0.78 * facing) * Math.exp(-Math.max(0, behind) / depth);
+        const y = Math.max(r * sa, -this.floor);
+        this.pos.push(r * ca, y, x + dy);
+        this.col.push(tone[0] * k, tone[1] * k, tone[2] * k);
+      });
+    }
+    const m = p.length;
+    for (let j = 0; j < seg; j++) for (let i = 0; i < m - 1; i++) this.idx.push(base + j * m + i, base + (j + 1) * m + i, base + (j + 1) * m + i + 1, base + j * m + i, base + (j + 1) * m + i + 1, base + j * m + i + 1);
   }
 }
 
@@ -402,7 +440,7 @@ export function wheelCaps(w: StageWheel, c: CutSpec, u: LineUniforms): THREE.Gro
   const mid = w.spacer - w.et;
   // Normale der Ebene im Radsystem: x läuft beim linken Rad nach hinten
   const phi = (c.angle * Math.PI) / 180;
-  const faces = new Faces(new THREE.Vector3((c.side === "right" ? 1 : -1) * Math.sin(phi), -Math.cos(phi), 0).multiplyScalar(cutFrom(c)));
+  const faces = new Faces(new THREE.Vector3((c.side === "right" ? 1 : -1) * Math.sin(phi), -Math.cos(phi), 0));
   const strokes = new Strokes(u);
   strokes.begin();
   for (const deg of [c.angle, c.angle + 180]) {
@@ -443,10 +481,18 @@ export function wheelCaps(w: StageWheel, c: CutSpec, u: LineUniforms): THREE.Gro
     for (const b of t.beads) faces.poly(disk(b[0], b[1], 4.2), CORD, at(mid));
   }
   strokes.end();
+  const a0 = ((c.side === "right" ? c.angle : 180 - c.angle) * Math.PI) / 180;
+  const hollow = new Hollow(a0, new THREE.Vector3((c.side === "right" ? 1 : -1) * Math.sin(phi), -Math.cos(phi), 0), w.staticRadius - 12);
+  hollow.add(rim.chamber, LINER_RIM, mid, false, 90);
+  hollow.add(tireSection(shape, 0).inside, LINER, mid, true, 240);
   const g = new THREE.Group();
-  const flat = new THREE.Mesh(faces.geometry(), new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: FLAT_VERT, fragmentShader: FLAT_FRAG, side: THREE.DoubleSide }));
-  flat.frustumCulled = false;
-  g.add(flat, strokes.mesh);
+  const mat = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: FLAT_VERT, fragmentShader: FLAT_FRAG, side: THREE.DoubleSide });
+  for (const part of [faces, hollow]) {
+    const m = new THREE.Mesh(painted(part), mat);
+    m.frustumCulled = false;
+    g.add(m);
+  }
+  g.add(strokes.mesh);
   g.name = "schnitt";
   return g;
 }

@@ -25,26 +25,38 @@ describe("Ergebnis in Klartext", () => {
     expect(headline(l).title).toMatch(/Maße sind offen/);
   });
   it("geschätzte Kotflügelkante: ungefähr genannt, nie fälschlich grün oder rot", () => {
-    const serie = { heightFront: 371, heightRear: 337 };
-    const vorn = get(run(serie), "aussen-front");
+    const vorn = get(run({}), "kotfluegel-front");
     expect(vorn.value).toMatch(/^≈ \d+ mm$/);
-    expect(vorn.level).toBe("unbekannt");
+    expect(vorn.level).toBe("gelb");
     expect(vorn.detail).toContain("±5 mm");
-    // 20-mm-Platte: auch im besten Fall steht der Reifen über
+    expect(vorn.cut?.axle).toBe("front");
+    // Serienhöhe: auch im schlechtesten Fall frei
+    expect(get(run({ heightFront: 371 }), "kotfluegel-front").level).toBe("gruen");
+    // 30 mm tiefer mit 20-mm-Platte: auch im besten Fall streift es
     const w = initialSetup.wheels;
-    const breit = get(run({ ...serie, wheels: { ...w, front: { ...w.front, spacer: 30 } } }), "aussen-front");
+    const breit = get(run({ heightFront: 288, wheels: { ...w, front: { ...w.front, spacer: 20 } } }), "kotfluegel-front");
     expect(breit.level).toBe("rot");
-    expect(breit.title).toContain("über die Kante");
-    // 25 mm mehr Einpresstiefe: auch im schlechtesten Fall frei
-    const schmal = get(run({ ...serie, wheels: { ...w, front: { ...w.front, et: 55 } } }), "aussen-front");
-    expect(schmal.level).toBe("gruen");
+    expect(breit.value).toBe("streift");
   });
-  it("eigene Messung ersetzt die Schätzung ohne Unsicherheit", () => {
-    const d = applyOverrides(baseData, { "fitment.fenderLateralFront": measuredVal(baseData.fitment.fenderLateralFront, 90) });
-    const s = { ...initialSetup, heightFront: 371, heightRear: 337 };
-    const f = findings(d, s, computeAll(d, s)).find((x) => x.id === "aussen-front")!;
+  it("Federweg bis zum Kontakt: Bereich statt falscher Genauigkeit", () => {
+    const f = get(run({}), "einfedern-front");
+    expect(f.level).toBe("gelb");
+    expect(f.title).toContain("streift es beim Einfedern");
+    expect(f.detail).toMatch(/sind es \d+ bis \d+ mm/);
+    // Puffer greift nachweislich, bevor der Reifen ankommt
+    const d = applyOverrides(baseData, { "fitment.bumpTravelFront": measuredVal(baseData.fitment.bumpTravelFront, 5) });
+    expect(findings(d, initialSetup, computeAll(d, initialSetup)).find((x) => x.id === "einfedern-front")!.level).toBe("gruen");
+  });
+  it("Radabdeckung: geschätzt gegen die Räder ab Werk, gemessen gegen die Kante", () => {
+    const w = initialSetup.wheels;
+    const breit = { wheels: { ...w, rear: { ...w.rear, spacer: 15 } } };
+    expect(get(run({}), "abdeckung-rear").level).toBe("gruen");
+    expect(get(run(breit), "abdeckung-rear").level).toBe("gelb");
+    const d = applyOverrides(baseData, { "fitment.fenderLateralRear": measuredVal(baseData.fitment.fenderLateralRear, 85) });
+    const s = { ...initialSetup, ...breit };
+    const f = findings(d, s, computeAll(d, s)).find((x) => x.id === "abdeckung-rear")!;
+    expect(f.level).toBe("rot");
     expect(f.value).toMatch(/^\d+ mm$/);
-    expect(f.level).toBe("gruen");
   });
   it("Felge zu breit für den Reifen", () => {
     const w = initialSetup.wheels;

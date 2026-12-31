@@ -3,7 +3,8 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useSta
 import * as THREE from "three";
 import { loadBody, type Axle } from "../stage/car/body";
 import { Orbit, type Pose, type Window } from "../stage/car/orbit";
-import { AXLES, CarStage, type CarStageState, type Side } from "../stage/car/stage";
+import { AXLES, CarStage, type CarStageState, type CutSpec, type Side } from "../stage/car/stage";
+import type { Measure } from "./measures";
 import type { Focus, Insets, StageHandle, Tag } from "./Stage";
 
 /** ?leicht: weniger Lichtproben, für sehr schwache Geräte und automatische Tests. */
@@ -22,7 +23,11 @@ export const POSES: { id: string; label: string; pose: Pose }[] = [
 
 export interface CarViewHandle extends StageHandle {
   look: (pose: Pose) => void;
+  /** Seite des Wagens, die gerade zur Kamera zeigt. */
+  side: () => Side;
 }
+/** Abstand der Achsen im Modell: so weit wandert die Schnittebene beim Wechsel. */
+const BASE = 2725;
 
 interface Props {
   state: CarStageState | null;
@@ -31,11 +36,14 @@ interface Props {
   insets: Insets;
   tags: Tag[];
   dims: boolean;
+  /** Schnitt durch Wagen und Rad mit den Maßen dazu. */
+  cut: CutSpec | null;
+  measures: Measure[];
   onFocus: (f: Focus) => void;
   onError: () => void;
 }
 
-export const CarView = forwardRef<CarViewHandle, Props>(function CarView({ state, live, focus, insets, tags, dims, onFocus, onError }, ref) {
+export const CarView = forwardRef<CarViewHandle, Props>(function CarView({ state, live, focus, insets, tags, dims, cut, measures, onFocus, onError }, ref) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const lines = useRef<SVGPathElement>(null);
@@ -47,8 +55,12 @@ export const CarView = forwardRef<CarViewHandle, Props>(function CarView({ state
   const pace = useRef({ last: 0, mean: 12, n: 0 });
   const [ready, setReady] = useState(false);
   const [shown, setShown] = useState(false);
-  const latest = useRef({ insets, focus, dims, state });
-  latest.current = { insets, focus, dims, state };
+  const latest = useRef({ insets, focus, dims, state, measures });
+  latest.current = { insets: latest.current.insets, focus, dims, state, measures };
+  /** Gezeigter Schnitt, Ziel der laufenden Fahrt und wie weit er aufgefahren ist (0…1). */
+  const opened = useRef<{ cut: CutSpec | null; goal: CutSpec | null; k: number; raf: number }>({ cut: null, goal: null, k: 0, raf: 0 });
+  const drawing = useRef<SVGGElement>(null);
+  const labels = useRef(new Map<string, HTMLDivElement>());
 
   const win = useCallback((): Window | null => {
     const el = box.current;
@@ -86,6 +98,55 @@ export const CarView = forwardRef<CarViewHandle, Props>(function CarView({ state
     }
     lines.current?.setAttribute("d", d);
     lines.current?.style.setProperty("opacity", String(clear));
+
+    // Maße im Schnitt
+    const c = opened.current.cut;
+    const g = drawing.current;
+    if (!g) return;
+    const face = c ? s.facing(orbit.current.pose.az, orbit.current.pose.el) : 0;
+    const seen = c ? Math.min(1, Math.max(0, (opened.current.k - 0.86) / 0.14)) * Math.min(1, Math.max(0, (face - 0.3) / 0.2)) : 0;
+    g.style.opacity = String(seen);
+    for (const el of labels.current.values()) el.style.opacity = String(seen);
+    if (!c || !seen) return;
+    const px = (v: readonly [number, number, number]): [number, number] => {
+      const q = s.project(s.fromHub(c.axle, c.side, v));
+      return [q[0] * w.width, q[1] * w.height];
+    };
+    const [o0, o1] = [px([0, 0, 300]), px([0, 100, 300])];
+    const per100 = Math.hypot(o1[0] - o0[0], o1[1] - o0[1]);
+    const outward = Math.max(-1, Math.min(1, ((o1[0] - o0[0]) / Math.max(20, per100)) * 1.6));
+    // Beschriftungen rücken mit dem Maßstab ab: klein gezoomt nah am Reifen, groß weiter weg
+    const away = Math.min(1.5, Math.max(0.8, 0.45 + per100 / 260));
+    const path: Record<string, string> = { vorher: "", hilfe: "", mass: "", abstand: "", faden: "" };
+    const f1 = (v: number) => v.toFixed(1);
+    for (const m of latest.current.measures) {
+      const p = m.points.map(px);
+      const [a, b] = [p[0]!, p[p.length - 1]!];
+      path[m.kind] += p.map((q, k) => `${k ? "L" : "M"}${f1(q[0])} ${f1(q[1])}`).join("");
+      const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      if (m.kind === "mass") {
+        // Querstriche an beiden Enden
+        const [nx, ny] = [(-(b[1] - a[1]) / l) * 5, ((b[0] - a[0]) / l) * 5];
+        for (const q of [a, b]) path.mass += `M${f1(q[0] - nx)} ${f1(q[1] - ny)}L${f1(q[0] + nx)} ${f1(q[1] + ny)}`;
+      }
+      if (m.kind === "abstand") {
+        const r = Math.min(2.8, Math.max(1.5, l * 0.14));
+        for (const q of [a, b]) path.abstand += `M${f1(q[0] - r)} ${f1(q[1])}a${f1(r)} ${f1(r)} 0 1 0 ${f1(2 * r)} 0a${f1(r)} ${f1(r)} 0 1 0 ${f1(-2 * r)} 0`;
+      }
+      const el = labels.current.get(m.id);
+      if (!el || !m.at) continue;
+      const mid = m.end ? b : ([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] as const);
+      const inner = el.firstElementChild as HTMLElement;
+      const [hw, hh] = [inner.offsetWidth / 2, inner.offsetHeight / 2];
+      const x = Math.min(Math.max(mid[0] + m.at[0] * outward * away, i.left + 10 + hw), w.width - i.right - 10 - hw);
+      const y = Math.min(Math.max(mid[1] - m.at[1] * away, i.top + 8 + hh), w.height - i.bottom - 10 - hh);
+      el.style.transform = `translate(${f1(x)}px, ${f1(y)}px)`;
+      // Faden vom Maß zur Beschriftung
+      const [dx, dy] = [mid[0] - x, mid[1] - y];
+      const t = Math.min(1, Math.min(hw / Math.max(1e-3, Math.abs(dx)), hh / Math.max(1e-3, Math.abs(dy))));
+      if (t < 1) path.faden += `M${f1(x + dx * t)} ${f1(y + dy * t)}L${f1(mid[0])} ${f1(mid[1])}`;
+    }
+    for (const el of Array.from(g.children)) el.setAttribute("d", path[(el as SVGPathElement).dataset.kind!] ?? "");
   }, [win]);
 
   const loop = useCallback(() => {
@@ -134,6 +195,7 @@ export const CarView = forwardRef<CarViewHandle, Props>(function CarView({ state
         orbit.current.go("auto", pose, performance.now(), calm() ? 0 : 1100);
         loop();
       },
+      side: () => (Math.sin((orbit.current.pose.az * Math.PI) / 180) <= 0 ? "right" : "left"),
     }),
     [loop],
   );
@@ -181,6 +243,7 @@ export const CarView = forwardRef<CarViewHandle, Props>(function CarView({ state
       if (pw !== s.width || ph !== s.height) {
         gl.current.setSize(pw, ph, false);
         s.setSize(pw, ph);
+        s.pixel = d;
       }
       s.setView(orbit.current.view(w));
       loop();
@@ -223,6 +286,12 @@ export const CarView = forwardRef<CarViewHandle, Props>(function CarView({ state
       return;
     }
     s.setState(state, true);
+    const open = opened.current.cut;
+    const w = win();
+    if (open && w) {
+      orbit.current.follow(s.cutView(open).detail);
+      s.setView(orbit.current.view(w));
+    }
     loop();
     if (live) return;
     const t = window.setTimeout(() => {
@@ -230,30 +299,82 @@ export const CarView = forwardRef<CarViewHandle, Props>(function CarView({ state
       loop();
     }, 90);
     return () => window.clearTimeout(t);
-  }, [state, live, ready, loop]);
+  }, [state, live, ready, loop, win]);
 
   // Anfahrt beim ersten Bild
   useEffect(() => {
-    if (!shown || calm()) return;
+    if (!shown || calm() || opened.current.cut) return;
     orbit.current.go("auto", START, performance.now(), 1700);
     loop();
   }, [shown, loop]);
 
   // Blick auf ein Rad und zurück
   const had = useRef<Focus>("auto");
-  useEffect(() => {
-    if (!ready || had.current === focus) return;
-    had.current = focus;
+  const seek = useCallback((f: Focus) => {
     const o = orbit.current;
     const right = Math.sin((o.pose.az * Math.PI) / 180) <= 0;
     const ms = calm() ? 0 : 1000;
-    if (focus === "auto") o.go("auto", { zoom: 1, el: 8, az: right ? START.az : -START.az }, performance.now(), ms);
+    if (f === "auto") o.go("auto", { zoom: 1, el: 8, az: right ? START.az : -START.az }, performance.now(), ms);
     else {
-      const az = focus === "front" ? -72 : -108;
-      o.go(focus, { az: right ? az : -az, el: 5, zoom: 1 }, performance.now(), ms, focus === "front" ? 0 : -2725);
+      const az = f === "front" ? -72 : -108;
+      o.go(f, { az: right ? az : -az, el: 5, zoom: 1 }, performance.now(), ms, f === "front" ? 0 : -BASE);
     }
+  }, []);
+  useEffect(() => {
+    if (!ready || had.current === focus) return;
+    had.current = focus;
+    if (opened.current.cut) return;
+    seek(focus);
     loop();
-  }, [focus, ready, loop]);
+  }, [focus, ready, loop, seek]);
+
+  // Schnitt: öffnen, um den Radlauf führen, Achse wechseln, schließen
+  useEffect(() => {
+    const s = stage.current;
+    const o = opened.current;
+    const was = o.goal;
+    if (!ready || !shown || !s || (!was && !cut)) return;
+    o.goal = cut;
+    if (cut && was && cut.axle === was.axle && cut.side === was.side) {
+      if (o.raf) return void (o.cut = cut);
+      const d = s.cutView(cut).el - s.cutView(was).el;
+      o.cut = cut;
+      s.setCut(cut, 0, live ? s.lightCut : cut);
+      orbit.current.follow(s.cutView(cut).detail, d);
+      const w = win();
+      if (w) s.setView(orbit.current.view(w));
+      loop();
+      return;
+    }
+    cancelAnimationFrame(o.raf);
+    const plane = (cut ?? o.cut)!;
+    // Weg der Ebene: von der Fahrzeugfront herein, beim Achswechsel durch den Innenraum
+    const far = cut && was && cut.axle !== was.axle ? (cut.axle === "rear" ? 1 : -1) * BASE * Math.sin((cut.angle * Math.PI) / 180) : s.cutReach(plane);
+    o.cut = plane;
+    if (cut) {
+      const v = s.cutView(cut);
+      orbit.current.go(cut.axle, { az: v.az, el: v.el, zoom: 1 }, performance.now(), calm() ? 0 : 1250, cut.axle === "front" ? 0 : -BASE, v.detail);
+    } else seek(latest.current.focus);
+    const t0 = performance.now();
+    const ms = calm() ? 1 : cut ? 1150 : 700;
+    const run = (now: number) => {
+      const q = Math.min(1, Math.max(0, (now - t0) / ms));
+      const k = q < 0.5 ? 2 * q * q : 1 - Math.pow(-2 * q + 2, 2) / 2;
+      o.k = cut ? q : 1 - q;
+      o.raf = q < 1 ? requestAnimationFrame(run) : 0;
+      if (cut) s.setCut(o.cut, far * (1 - k), o.cut);
+      else if (q < 1) s.setCut(plane, far * k, null);
+      else {
+        s.setCut(null);
+        o.cut = null;
+      }
+      loop();
+    };
+    o.raf = requestAnimationFrame(run);
+  }, [cut, live, ready, shown, loop, seek, win]);
+  useEffect(() => () => cancelAnimationFrame(opened.current.raf), []);
+  // Maße nachziehen, wenn sie sich ohne neues Bild ändern
+  useEffect(() => overlay(), [measures, overlay]);
 
   // Gesten
   const fingers = useRef(new Map<number, [number, number]>());
@@ -303,6 +424,7 @@ export const CarView = forwardRef<CarViewHandle, Props>(function CarView({ state
     const s = stage.current;
     const b = box.current!.getBoundingClientRect();
     if (!s) return;
+    if (opened.current.cut) return;
     const [x, y] = [cx - b.left, cy - b.top];
     const side: Side = Math.sin((orbit.current.pose.az * Math.PI) / 180) <= 0 ? "right" : "left";
     for (const a of AXLES) {
@@ -350,8 +472,32 @@ export const CarView = forwardRef<CarViewHandle, Props>(function CarView({ state
       <canvas ref={canvas} tabIndex={0} onKeyDown={key} aria-label="Dein E46 in 3D mit den gewählten Rädern. Wischen oder Pfeiltasten drehen, Plus und Minus zoomen." role="img" />
       <svg className="stage-marks" width="100%" height="100%" aria-hidden="true">
         <path ref={lines} className="dim-line" />
+        <g ref={drawing} style={{ opacity: 0 }}>
+          <path data-kind="vorher" className="m-before" />
+          <path data-kind="hilfe" className="m-guide" />
+          <path data-kind="faden" className="m-thread" />
+          <path data-kind="mass" className="m-size" />
+          <path data-kind="abstand" className={`m-gap is-${measures.find((m) => m.kind === "abstand")?.level ?? "unbekannt"}`} />
+        </g>
       </svg>
       {shown &&
+        cut &&
+        measures.map(
+          (m) =>
+            m.text && (
+              <div key={m.id} className="tag is-measure" style={{ opacity: 0 }} ref={(el) => void (el ? labels.current.set(m.id, el) : labels.current.delete(m.id))}>
+                <span className="tag-in">
+                  <b>
+                    {m.level && <i className={`dot dot-${m.level}`} />}
+                    {m.text}
+                  </b>
+                  {m.sub && <small>{m.sub}</small>}
+                </span>
+              </div>
+            ),
+        )}
+      {shown &&
+        !cut &&
         tags.map((t) => (
           <div key={t.axle} className="tag" ref={(el) => void (marks.current[t.axle] = el)}>
             <span className="tag-in">

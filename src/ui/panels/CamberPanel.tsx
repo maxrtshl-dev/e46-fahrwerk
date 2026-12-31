@@ -8,7 +8,18 @@ import { AxleSection } from "../AxleSection";
 import { de, Group, Row, signed, Slider, Stepper } from "../kit/controls";
 import { edgeOf } from "./edge";
 
-export function CamberPanel({ d, c, state, ghost, onLive }: { d: E46Data; c: Computed; state: StageState | null; ghost: StageState | null; onLive: (on: boolean) => void }) {
+interface Props {
+  d: E46Data;
+  c: Computed;
+  state: StageState | null;
+  ghost: StageState | null;
+  /** Der Schnitt läuft schon auf der Bühne: dann keine zweite Zeichnung hier. */
+  spatial: boolean;
+  onLive: (on: boolean) => void;
+  onAxle: (a: AxleKey) => void;
+}
+
+export function CamberPanel({ d, c, state, ghost, spatial, onLive, onAxle }: Props) {
   const s = useSetup();
   const maxCorr = req(d.frontHardpoints.maxCamberOffsetAtTop);
   const deg = (v: number | null | undefined, n = 1) => (v === null || v === undefined ? "–" : `${de(v, n)}°`);
@@ -16,13 +27,21 @@ export function CamberPanel({ d, c, state, ghost, onLive }: { d: E46Data; c: Com
   const band = c.rear?.bandStatic.camberDeg;
   // Domlager geht in Grad ein, geschraubt wird in mm am Dom
   const domMm = c.strutShift;
+  const setF = (v: number) => {
+    s.set({ camberCorrDeg: v, preset: s.preset });
+    onAxle("front");
+  };
+  const setR = (v: number) => {
+    s.set({ camberOffsetRearDeg: v, preset: s.preset });
+    onAxle("rear");
+  };
   const axles: { a: AxleKey; name: string; how: string }[] = [
     { a: "front", name: "Vorn", how: s.camberCorrDeg ? `Dom ${de(domMm, 1)} mm nach innen` : "Domlager in Serienlage" },
     { a: "rear", name: "Hinten", how: s.camberOffsetRearDeg ? `Exzenter ${signed(s.camberOffsetRearDeg, 1)}° verstellt` : "Exzenter in Mittellage" },
   ];
   return (
     <>
-      {state && (
+      {state && !spatial && (
         <div className="section-pair">
           {axles.map(({ a, name }) => {
             const v = camber(c, a);
@@ -42,27 +61,31 @@ export function CamberPanel({ d, c, state, ghost, onLive }: { d: E46Data; c: Com
       <section className="tune">
         <header>
           <div>
-            <h3>Vorn</h3>
+            <h3>
+              Vorn <b>{deg(camber(c, "front"))}</b>
+            </h3>
             <p>
-              {axles[0]!.how}. Serie {deg(stock.front)}
+              Serie {deg(stock.front)}. {axles[0]!.how}
             </p>
           </div>
-          <Stepper label="Sturzkorrektur vorn" value={s.camberCorrDeg} step={0.1} min={0} max={3} onChange={(v) => s.set({ camberCorrDeg: v, preset: s.preset })} format={(v) => (v ? `−${de(v, 1)}°` : "0°")} />
+          <Stepper label="Sturzkorrektur vorn" value={s.camberCorrDeg} step={0.1} min={0} max={3} onChange={setF} format={(v) => (v ? `−${de(v, 1)}°` : "0°")} />
         </header>
-        <Slider label="Sturzkorrektur vorn" value={s.camberCorrDeg} min={0} max={3} step={0.1} onActive={onLive} onChange={(v) => s.set({ camberCorrDeg: v, preset: s.preset })} format={(v) => `${de(v, 1)} Grad mehr negativer Sturz`} />
+        <Slider label="Sturzkorrektur vorn" value={s.camberCorrDeg} min={0} max={3} step={0.1} onActive={onLive} onChange={setF} format={(v) => `${de(v, 1)} Grad mehr negativer Sturz`} />
         {domMm > maxCorr && <p className="warn">Mehr als {de(maxCorr)} mm gibt das Domlager nicht her. Dafür braucht es ein verstellbares Domlager.</p>}
       </section>
       <section className="tune">
         <header>
           <div>
-            <h3>Hinten</h3>
+            <h3>
+              Hinten <b>{deg(camber(c, "rear"))}</b>
+            </h3>
             <p>
-              {axles[1]!.how}. Serie {deg(stock.rear)}
+              Serie {deg(stock.rear)}. {axles[1]!.how}
             </p>
           </div>
-          <Stepper label="Exzenter hinten" value={s.camberOffsetRearDeg} step={0.1} min={-2} max={2} onChange={(v) => s.set({ camberOffsetRearDeg: v, preset: s.preset })} format={(v) => (v ? `${signed(v, 1)}°` : "0°")} />
+          <Stepper label="Exzenter hinten" value={s.camberOffsetRearDeg} step={0.1} min={-2} max={2} onChange={setR} format={(v) => (v ? `${signed(v, 1)}°` : "0°")} />
         </header>
-        <Slider label="Exzenter hinten" value={s.camberOffsetRearDeg} min={-2} max={2} step={0.1} onActive={onLive} onChange={(v) => s.set({ camberOffsetRearDeg: v, preset: s.preset })} format={(v) => `${de(v, 1)} Grad`} />
+        <Slider label="Exzenter hinten" value={s.camberOffsetRearDeg} min={-2} max={2} step={0.1} onActive={onLive} onChange={setR} format={(v) => `${de(v, 1)} Grad`} />
       </section>
       <Group title="Was die Höhe schon ausmacht" note="Aus dem Fahrwerksmodell mit geschätzten Anlenkpunkten. Vor dem Eintragen vermessen lassen.">
         <Row title="Vorn durch die Tieferlegung" value={stock.front !== null && camber(c, "front") !== null ? `${signed(camber(c, "front")! + s.camberCorrDeg - stock.front, 1)}°` : "–"} />

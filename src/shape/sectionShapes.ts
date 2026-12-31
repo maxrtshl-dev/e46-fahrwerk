@@ -92,6 +92,8 @@ export interface RimSection {
   bed: P[];
   /** Scheibe von der Nabe bis zum Bett. */
   disc: P[];
+  /** Reifenseite des Betts von Horn zu Horn, offen; dahinter liegt die Luftkammer. */
+  chamber: P[];
 }
 
 export function rimSection(design: string, inch: number, J: number, et: number): RimSection {
@@ -146,5 +148,6 @@ export function rimSection(design: string, inch: number, J: number, et: number):
   return {
     bed: [...tireSide, ...airSide.reverse()],
     disc: [...front.map(inside), ...foot, ...back.map(inside).reverse()],
+    chamber: tireSide,
   };
 }

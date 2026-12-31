@@ -310,6 +310,13 @@ def h_voll(S_, u, z, w=95.0):
     return h
 
 
+def radlaufnah(S_, b, u, z, w=95.0):
+    """1 an der Radlaufkante, weich auf 0 im Abstand w; damit laufen Anbauteile buendig in die Ausstellung"""
+    x = O(u)[..., 0] + Nn(u)[..., 0] * S_.basis_h(u, z)
+    a, r = b.pol(x, z)
+    return flanke_s(np.maximum(r - b.r(np.clip(a, b.a0, b.a1)), 0), w)
+
+
 if __name__ == '__main__':
     s = baue()
     q = s.Q[np.argsort(-np.abs(s.Q[:, 4]))][:14]

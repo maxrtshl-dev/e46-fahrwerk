@@ -36,6 +36,13 @@ def kissen(c, g, R=None, e=0.35, n=14, m=22, nurn=None):
     return V, M, np.where((sg < 0)[:, None], F[:, ::-1], F)
 
 
+def _weich(P):
+    """Stuetzreihen leicht glaetten, Raender bleiben"""
+    Q = P.copy()
+    Q[2:-2] = 0.25 * P[1:-3] + 0.5 * P[2:-2] + 0.25 * P[3:-1]
+    return Q
+
+
 class Wagen5(Wagen4):
     def beid(s, stoff, name, T, doppelt=False):
         Q = s.teil(stoff, name)
@@ -363,6 +370,9 @@ class Wagen5(Wagen4):
                     R(-r + 30, y1),
                 ]
             )
+            # zwischen den Stuetzreihen rund: Schale aus Kunststoff hat keine Knicke
+            d = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=2).mean(1))]
+            P = np.concatenate([P[:1], PchipInterpolator(d, _weich(P), axis=0)(np.linspace(d[1], d[-1], 26))])
             V, M, F = loft(P)
             m = np.array([cx, -690, b.cz])
             M = np.where(((m - V) * M).sum(1)[:, None] < 0, -M, M)

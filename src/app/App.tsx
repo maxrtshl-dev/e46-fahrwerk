@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { FINISHES } from "../stage/finishes";
 import { listPhotos, photoFor, type PhotoEntry } from "../stage/pack";
 import { wheelById } from "../db/wheels";
@@ -15,11 +15,23 @@ import { TirePanel } from "../ui/panels/TirePanel";
 import { VariantsPanel } from "../ui/panels/VariantsPanel";
 import { WheelPanel } from "../ui/panels/WheelPanel";
 import type { TechView } from "../ui/Technik";
+import type { Side } from "../stage/car/stage";
+import { CutBar } from "../ui/CutBar";
+import { cutMeasures, type Before } from "../ui/measures";
+import { archView, CUT_FROM, CUT_TO, wheelPoses } from "./arch";
 import { computeAll, useComputed } from "./compute";
-import { camber, carState, stageState, type AxleKey } from "./stageState";
+import { camber, carState, stageState, tireSpec, type AxleKey } from "./stageState";
 import { baseData, initialSetup, useData, useSetup } from "./store";
 import { saveFile } from "./saveFile";
 import { findings, headline } from "./verdict";
+
+/** Offener Schnitt: Achse, Seite, Stelle am Radlauf. auto: hat das Sturz-Blatt geöffnet. */
+interface OpenCut {
+  axle: AxleKey;
+  side: Side;
+  deg: number;
+  auto?: boolean;
+}
 
 const Technik = lazy(() => import("../ui/Technik"));
 
@@ -45,7 +57,16 @@ function useMedia(q: string): boolean {
   return on;
 }
 
-const mounted = stageState(baseData, initialSetup, computeAll(baseData, initialSetup));
+const mountedFit = computeAll(baseData, initialSetup);
+const mounted = stageState(baseData, initialSetup, mountedFit);
+/** Räder, wie sie heute montiert sind, für den Vergleich im Schnitt. */
+const today = (a: AxleKey): Before | null => {
+  const p = wheelPoses(baseData, initialSetup, mountedFit)?.[a].right;
+  const tire = tireSpec(initialSetup, a);
+  const w = initialSetup.wheels[a];
+  return p && tire ? { tire, mid: w.spacer - w.et, camberDeg: p.camberDeg, height: p.height, edge: p.edge } : null;
+};
+const before = { front: today("front"), rear: today("rear") };
 
 export function App() {
   const s = useSetup();
@@ -80,13 +101,52 @@ export function App() {
   const state = useMemo(() => stageState(d, s, c), [d, s, c]);
   const [refF, refR] = [d.vehicle.currentHeightFront.value, d.vehicle.currentHeightRear.value];
   const reference = useMemo(() => (refF && refR ? { heightFront: refF, heightRear: refR } : null), [refF, refR]);
-  const list = useMemo(() => findings(d, s, c), [d, s, c]);
+  // Die Prüfung rechnet rund um den Radlauf: Beim Ziehen hat das Bild Vorrang
+  const later = useDeferredValue(useMemo(() => ({ d, s, c }), [d, s, c]));
+  const list = useMemo(() => findings(later.d, later.s, later.c), [later]);
   const head = headline(list);
-  const solid = useMemo(() => state && carState(d, state), [d, state]);
+  const solid = useMemo(() => state && carState(d, state, wheelPoses(d, s, c)), [d, s, c, state]);
   const shown: Page = page ?? "hoehe";
+
+  const [cut, setCut] = useState<OpenCut | null>(null);
+  const slice = spatial ? cut : null;
+  const view = useMemo(() => slice && archView(d, s, c, slice.axle, slice.side, slice.deg), [d, s, c, slice]);
+  const plane = useMemo(() => slice && view && { axle: slice.axle, side: slice.side, angle: slice.deg }, [slice?.axle, slice?.side, slice?.deg, !view]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** Schnitt öffnen: an der gewünschten Stelle, sonst da, wo es am engsten ist. */
+  const openCut = (axle: AxleKey, o: { auto?: boolean; deg?: number } = {}) => {
+    const side = slice?.side ?? car.current?.side() ?? "right";
+    const v = archView(d, s, c, axle, side, null);
+    if (v) setCut({ axle, side, deg: Math.round(Math.min(CUT_TO, Math.max(CUT_FROM, o.deg ?? v.tight.deg))), auto: o.auto });
+  };
+  /** Senkrecht sieht man den Sturz am besten. */
+  const UPRIGHT = 90;
+  /** Wird an einer Achse gestellt, zeigt der offene Schnitt diese Achse. */
+  const onAxle = (a: AxleKey) => {
+    if (slice && slice.axle !== a) openCut(a, { auto: slice.auto, deg: shown === "sturz" ? UPRIGHT : undefined });
+  };
+  const seeCut = (axle: AxleKey, deg?: number) => {
+    s.setPhoto("3d");
+    setLarge(false);
+    openCut(axle, { deg });
+  };
+  const measures = useMemo(() => {
+    if (!slice || !view) return [];
+    const w = s.wheels[slice.axle];
+    const tire = tireSpec(s, slice.axle);
+    if (!tire) return [];
+    const lean = slice.side === "right" ? s.roll : -s.roll;
+    const was = before[slice.axle];
+    // gemessene Kante verschiebt beide Räder gleich
+    const now = slice.axle === "front" ? d.fitment.fenderLateralFront.value : d.fitment.fenderLateralRear.value;
+    const base = slice.axle === "front" ? baseData.fitment.fenderLateralFront.value : baseData.fitment.fenderLateralRear.value;
+    return cutMeasures(view, { deg: slice.deg, mid: w.spacer - w.et, roadCamber: view.pose.camberDeg + lean, camber: shown === "sturz", before: was && { ...was, edge: was.edge + (now ?? 0) - (base ?? 0) }, tire });
+  }, [slice, view, s, d, shown]);
 
   const sheet = Math.min(400, Math.max(264, Math.round(height * 0.44)));
   const insets = useMemo(() => (wide ? { top: 40, right: 404, bottom: 40, left: 0 } : { top: 60, right: 0, bottom: 82 + (page ? sheet : 0), left: 0 }), [wide, page, sheet]);
+  // Die Leiste zum Schnitt soll nichts vom Rad verdecken
+  const bar = slice ? (wide ? 44 : 64) : 0;
+  const clear = useMemo(() => (bar ? { ...insets, bottom: insets.bottom + bar } : insets), [insets, bar]);
 
   const open = (p: Page) => {
     setMenu(null);
@@ -97,6 +157,9 @@ export function App() {
     // Im Reifen-Blatt zählt die Flanke: Rad groß zeigen, danach wieder das ganze Auto
     if (p === "reifen") setFocus(tireAxle);
     else if (shown === "reifen") setFocus("auto");
+    // Sturz sieht man nur im Schnitt
+    if (p === "sturz" && spatial && !cut) openCut("front", { auto: true, deg: UPRIGHT });
+    else if (p !== "sturz" && cut?.auto) setCut(null);
     setPage(p);
     setLarge(false);
   };
@@ -128,8 +191,8 @@ export function App() {
 
   const panel = (
     <>
-      {shown === "hoehe" && <HeightPanel d={d} c={c} onLive={setLive} />}
-      {shown === "felge" && <WheelPanel d={d} c={c} />}
+      {shown === "hoehe" && <HeightPanel d={d} c={c} onLive={setLive} onAxle={onAxle} />}
+      {shown === "felge" && <WheelPanel d={d} c={c} onAxle={onAxle} />}
       {shown === "reifen" && (
         <TirePanel
           state={state}
@@ -138,11 +201,12 @@ export function App() {
           onAxle={(a) => {
             setTireAxle(a);
             setFocus(a);
+            onAxle(a);
           }}
         />
       )}
-      {shown === "sturz" && <CamberPanel d={d} c={c} state={state} ghost={mounted} onLive={setLive} />}
-      {shown === "pruefen" && <CheckPanel d={d} c={c} state={state} ghost={mounted} onTech={() => setTech("achsen")} />}
+      {shown === "sturz" && <CamberPanel d={d} c={c} state={state} ghost={mounted} spatial={!!slice} onLive={setLive} onAxle={onAxle} />}
+      {shown === "pruefen" && <CheckPanel list={list} d={d} state={state} ghost={mounted} onLive={setLive} onCut={flat ? null : seeCut} onTech={() => setTech("achsen")} />}
       {shown === "varianten" && <VariantsPanel />}
     </>
   );
@@ -153,7 +217,7 @@ export function App() {
     <div className={wide ? "app is-wide" : "app"}>
       <h1 className="sr-only">E46 Fahrwerk</h1>
       {spatial ? (
-        <CarView ref={car} state={solid} live={live} focus={focus} insets={insets} tags={tags} dims={dims && shown === "hoehe"} onFocus={setFocus} onError={onFlat} />
+        <CarView ref={car} state={solid} live={live} focus={focus} insets={clear} tags={tags} dims={dims && shown === "hoehe" && !plane} cut={plane} measures={measures} onFocus={setFocus} onError={onFlat} />
       ) : (
         <Stage ref={stage} photo={photo ?? null} reference={reference} state={state} live={live} focus={focus} insets={insets} tags={tags} dims={dims && shown === "hoehe"} onFocus={setFocus} onMissing={onMissing} />
       )}
@@ -163,7 +227,10 @@ export function App() {
         </div>
       )}
       <div className="shade-top" />
-      {photos && photos.length > 0 && !(large && !wide) && (
+      {slice && view && !(large && !wide) && (
+        <CutBar axle={slice.axle} deg={slice.deg} view={view} bottom={insets.bottom + (wide ? -16 : 12)} onAxle={onAxle} onDeg={(deg) => setCut({ ...slice, deg, auto: false })} onActive={setLive} onClose={() => setCut(null)} />
+      )}
+      {!slice && !(large && !wide) && (!flat || (photos && photos.length > 0)) && (
         <div className="views" role="group" aria-label="Ansicht wählen" style={{ bottom: insets.bottom + (wide ? -16 : 12) }}>
           {!flat && (
             <button type="button" aria-pressed={spatial} aria-label="3D, drehbar" title="3D, drehbar" onClick={() => s.setPhoto("3d")}>
@@ -171,7 +238,22 @@ export function App() {
               <i>3D</i>
             </button>
           )}
-          {photos.map((p) => (
+          {!flat && (
+            <button
+              type="button"
+              aria-pressed={false}
+              aria-label="Schnitt durch das Radhaus"
+              title="Schnitt durch das Radhaus"
+              onClick={() => {
+                s.setPhoto("3d");
+                openCut(focus === "rear" ? "rear" : "front");
+              }}
+            >
+              <img src="./modell/schnitt.webp" alt="" draggable={false} />
+              <i>Schnitt</i>
+            </button>
+          )}
+          {photos?.map((p) => (
             <button key={p.id} type="button" aria-pressed={!spatial && p.id === photo} aria-label={p.title} title={p.title} onClick={() => {
                 s.setPhoto(p.id);
                 setFocus("auto");

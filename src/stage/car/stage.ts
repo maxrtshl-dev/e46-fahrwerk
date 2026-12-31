@@ -8,7 +8,7 @@ import { halton, lightUniforms } from "../shot";
 import type { StageState, StageWheel } from "../photoStage";
 import { buildWheel, disposeWheel, material, spinRim, turning, type PartKit } from "../wheelModel";
 import type { Axle, BodyModel } from "./body";
-import { BodyCut, cutFrom, cutPlane, disposeCaps, FILL, NO_CUT, radial, wheelCaps, type CutSpec, type LineUniforms, type Side } from "./cut";
+import { BodyCut, cutPlane, disposeCaps, FILL, NO_CUT, radial, wheelCaps, type CutSpec, type LineUniforms, type Side } from "./cut";
 import { bindStore, LAYER, LightRig, LightStore, storeUniforms } from "./light";
 import type { Detail } from "./orbit";
 import { FLOOR_ALBEDO, roomEnv } from "./room";
@@ -16,13 +16,25 @@ import { BACK_FRAG, BACK_VERT, CAR_FRAG, GLASS_FRAG, OUT_FRAG, OUT_VERT } from "
 
 export type { CutSpec, Side } from "./cut";
 export const AXLES: Axle[] = ["front", "rear"];
-export const SIDES: Side[] = ["right", "left"];
+export const FORWARD = new THREE.Vector3(1, 0, 0);
+const SIDES: Side[] = ["right", "left"];
 const sign = (s: Side): -1 | 1 => (s === "right" ? -1 : 1);
 
 /** Seitliche Lage der Radlaufkante ab Radanlagefläche, mm. */
 export interface CarStageState extends StageState {
   fenderFront: number;
   fenderRear: number;
+  /** Lage je Rad zur Karosserie unter Last (Federn, Wanken); fehlt sie, gilt der Stand. */
+  poses?: Record<Axle, Record<Side, WheelPlace>>;
+}
+
+export interface WheelPlace {
+  /** Radmitte → Radlaufkante oben. */
+  height: number;
+  /** Radlaufkante oben, seitlich ab Radanlagefläche. */
+  edge: number;
+  /** Sturz zur Karosserie. */
+  camberDeg: number;
 }
 
 export interface OrbitView {
@@ -157,7 +169,7 @@ export class CarStage {
   /** Lage der Ebene beim letzten Umriss. */
   private cutAt = -1;
   /** Schnitt, für den das Licht gerechnet wird; beim Schließen schon wieder keiner. */
-  private lightCut: CutSpec | null = null;
+  lightCut: CutSpec | null = null;
   private readonly bodyCut = { value: NO_CUT() };
   private readonly bodyLight = NO_CUT();
   private readonly line: LineUniforms = { uN: { value: new THREE.Vector3(1, 0, 0) }, uPx: { value: new THREE.Vector2(0.001, 0.6) } };
@@ -343,6 +355,13 @@ export class CarStage {
     return far;
   }
 
+  /** Zeigt der Schnitt zur Kamera? 1 = genau darauf, 0 = von der Kante, negativ = von hinten. */
+  facing(az: number, el: number): number {
+    const n = this.bodyCut.value;
+    const [a, e] = [(az * Math.PI) / 180, (el * Math.PI) / 180];
+    return this.cut ? n.x * Math.cos(e) * Math.cos(a) + n.y * Math.cos(e) * Math.sin(a) + n.z * Math.sin(e) : 0;
+  }
+
   /** Blick auf den Schnitt: Ausschnitt um Reifenschulter und Radlauf, fast senkrecht auf die Ebene. */
   cutView(c: CutSpec): { az: number; el: number; detail: Detail } {
     const [h, out] = [this.hub(c.axle, c.side), this.axis(c.axle, c.side)];
@@ -350,10 +369,8 @@ export class CarStage {
     const p = cutPlane(h, out, c, new THREE.Vector4());
     const at = (a: number, d: number): [number, number, number] => h.clone().addScaledVector(out, a).addScaledVector(r, d).toArray();
     const tilt = (Math.asin(Math.max(-1, Math.min(1, p.z))) * 180) / Math.PI;
-    const back = cutFrom(c) < 0;
-    const s = sign(c.side);
     return {
-      az: back ? s * 166 : s * 14,
+      az: sign(c.side) * 14,
       el: Math.min(58, Math.max(3, tilt * 0.9 + 4)),
       detail: { center: at(6, 300), box: [at(-172, 185), at(-172, 418), at(188, 185), at(188, 418)] },
     };
@@ -375,8 +392,9 @@ export class CarStage {
     this.section.group.visible = on;
   }
 
-  private axis(axle: Axle, side: Side) {
-    return outward(sign(side), this.state![axle].camberDeg, 0);
+  private axis(axle: Axle, side: Side): THREE.Vector3 {
+    const lean = (this.roll * 180) / Math.PI;
+    return outward(sign(side), this.pose(axle, side).camberDeg + (side === "right" ? lean : -lean), 0);
   }
 
   /** Ebenen an die Radachse legen, Schnittkanten und Schnittflächen nachziehen. */
@@ -420,7 +438,7 @@ export class CarStage {
       u.line.uN.value.set(q.x, q.y, q.z);
       u.caps!.matrix.copy(u.group.matrix);
       u.caps!.matrixWorldNeedsUpdate = true;
-      u.caps!.visible = this.slide < 0.5;
+      u.caps!.visible = Math.abs(this.slide) < 0.5;
     }
   }
   private dropCaps(u: WheelUnit) {
@@ -500,38 +518,51 @@ export class CarStage {
   private place() {
     const s = this.state;
     if (!s) return;
-    const [f, r] = [this.archTop("front"), this.archTop("rear")];
-    const df = s.front.staticRadius + s.heightFront - f.z;
-    const dr = s.rear.staticRadius + s.heightRear - r.z;
+    // Radmitten im System der Karosserie: Ihre Verbindung je Achse liegt in der Welt waagerecht
+    const seat = (axle: Axle) => {
+      const top = this.archTop(axle);
+      const out = Math.abs(top.y);
+      const [a, b] = [this.pose(axle, "right"), this.pose(axle, "left")];
+      const [yr, zr, yl, zl] = [a.edge - out, top.z - a.height, out - b.edge, top.z - b.height];
+      return { y: (yr + yl) / 2, z: (zr + zl) / 2, half: Math.hypot(yl - yr, zl - zr) / 2, roll: Math.atan2(zr - zl, yl - yr) };
+    };
+    const [f, r] = [seat("front"), seat("rear")];
+    this.half = { front: f.half, rear: r.half };
+    this.roll = (f.roll + r.roll) / 2;
     const base = this.model.arch.front.mitte[0] - this.model.arch.rear.mitte[0];
-    const pivot = 304;
+    const up = (r.y - f.y) * Math.sin(this.roll) + (r.z - f.z) * Math.cos(this.roll);
+    const pitch = Math.asin((s.rear.staticRadius - s.front.staticRadius) / Math.hypot(base, up)) - Math.atan2(up, base);
     this.body.matrix
-      .makeTranslation(0, 0, pivot + df)
-      .multiply(new THREE.Matrix4().makeRotationY(Math.asin((dr - df) / base)))
-      .multiply(new THREE.Matrix4().makeTranslation(0, 0, -pivot));
+      .makeTranslation(0, 0, s.front.staticRadius)
+      .multiply(new THREE.Matrix4().makeRotationY(pitch))
+      .multiply(new THREE.Matrix4().makeRotationX(this.roll))
+      .multiply(new THREE.Matrix4().makeTranslation(0, -f.y, -f.z));
     for (const w of [this.wheels, this.next])
       for (const u of w?.units ?? []) {
-        const wheel = s[u.axle];
-        const hub = this.hub(u.axle, u.side);
-        u.group.matrix.copy(wheelMatrix(hub, outward(sign(u.side), wheel.camberDeg, 0)));
+        u.group.matrix.copy(wheelMatrix(this.hub(u.axle, u.side), this.axis(u.axle, u.side)));
         u.group.matrixWorldNeedsUpdate = true;
       }
     this.body.matrixWorldNeedsUpdate = true;
     if (this.cut || this.lightCut) this.placeCut();
   }
 
+  private pose(axle: Axle, side: Side): WheelPlace {
+    const s = this.state!;
+    if (s.poses) return s.poses[axle][side];
+    return axle === "front" ? { height: s.heightFront, edge: s.fenderFront, camberDeg: s.front.camberDeg } : { height: s.heightRear, edge: s.fenderRear, camberDeg: s.rear.camberDeg };
+  }
+  /** Halbe Spur an den Radanlageflächen und Wankwinkel (rad, + = nach rechts geneigt). */
+  private half: Record<Axle, number> = { front: 0, rear: 0 };
+  private roll = 0;
+
   /** Mitte der Radanlagefläche. */
   private hub(axle: Axle, side: Side): THREE.Vector3 {
-    const s = this.state!;
-    const edge = Math.abs(this.archTop(axle).y);
-    const lateral = axle === "front" ? s.fenderFront : s.fenderRear;
-    return new THREE.Vector3(this.model.arch[axle].mitte[0], sign(side) * (edge - lateral), s[axle].staticRadius);
+    return new THREE.Vector3(this.model.arch[axle].mitte[0], sign(side) * this.half[axle], this.state![axle].staticRadius);
   }
 
   /** Punkt aus der Radhaus-Rechnung (x nach vorn, y nach außen ab Radanlagefläche, z ab Radmitte) in der Welt. */
   fromHub(axle: Axle, side: Side, v: readonly [number, number, number]): THREE.Vector3 {
-    const h = this.hub(axle, side);
-    return new THREE.Vector3(h.x + v[0], h.y + sign(side) * v[1], h.z + v[2]);
+    return new THREE.Vector3(v[0], sign(side) * v[1], v[2]).applyAxisAngle(FORWARD, this.roll).add(this.hub(axle, side));
   }
 
   /** Radmitte in der Ebene des Felgenhorns außen. */
@@ -539,7 +570,7 @@ export class CarStage {
     const s = this.state!;
     const w = s[axle];
     const out = (w.tire.rimJ * 25.4) / 2 + 12.5 - w.et + w.spacer;
-    return this.hub(axle, side).addScaledVector(outward(sign(side), w.camberDeg, 0), out);
+    return this.hub(axle, side).addScaledVector(this.axis(axle, side), out);
   }
 
   /** Radlaufkante an der Stelle a (Grad, 90 = oben) in der Welt. */

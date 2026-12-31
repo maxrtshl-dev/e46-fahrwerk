@@ -1,8 +1,12 @@
 // Ergebnis in Klartext: Was passt, was nicht, was fehlt noch. Reine Funktionen, keine Anzeige.
 import type { E46Data } from "../core/data";
 import type { Ampel } from "../core/legal";
+import { whereOnArch } from "../core/arch";
+import { ampelRange } from "../core/fitment";
+import { BUMP_USUAL } from "../core/thresholds";
 import { parseTireSize, tireDiameter } from "../core/tire";
 import { modelById, norm, rimFit, speedoShift } from "../db/tires";
+import { archCheck } from "./arch";
 import type { AxleKey } from "./stageState";
 import type { AxleFitment, Computed } from "./compute";
 import type { Setup } from "./store";
@@ -19,6 +23,8 @@ export interface Finding {
   detail: string;
   /** Wie weit daneben, in mm: Reihenfolge bei gleicher Ampel. */
   weight?: number;
+  /** Zu sehen im Schnitt durch das Radhaus: Achse und Stelle am Radlauf (Grad). */
+  cut?: { axle: AxleKey; deg: number };
 }
 
 const NAME: Record<AxleKey, string> = { front: "Vorn", rear: "Hinten" };
@@ -62,11 +68,95 @@ const CLEAR: Record<string, { name: string; how: string }> = {
   innen: { name: "Dämpfer und Lenker", how: "Bei abgenommenem Rad von der Radanlagefläche bis zum nächsten Bauteil innen messen." },
 };
 
-function clearance(axle: AxleKey, f: AxleFitment): Finding[] {
+/**
+ * Platz zum Kotflügel aus der Rechnung rund um den Radlauf: Luft im Stand, Federweg bis zum Kontakt, Radabdeckung.
+ * Die Kante ist meist geschätzt; Rot und Grün gibt es nur, wenn sie im ganzen Bereich gelten.
+ */
+function arch(d: E46Data, s: Setup, c: Computed, axle: AxleKey): Finding[] | null {
+  const r = archCheck(d, s, c, axle);
+  if (!r) return null;
+  const at = NAME[axle].toLowerCase();
+  const { tolerance: tol } = r;
+  const about = tol || r.flangeGuess ? "≈ " : "";
+  const still = !s.bump && !s.roll;
+  const gap = r.gap.gap;
+  const cause = [tol ? `Die Kante ist aus deinen Fotos berechnet, auf rund ±${tol} mm genau` : "", r.flangeGuess ? `die umgelegte Kante mit ${Math.round(r.pose.flange)} mm angenommen` : ""].filter(Boolean);
+  const level = ampelRange(gap - tol, gap + tol);
+  const rough = cause.length ? ` ${cause.join(", ").replace(/^d/, "D")}.${level === "gruen" ? "" : " Miss nach, bevor du etwas kaufst."}` : "";
+  const where = whereOnArch(r.gap.angle);
+  const out: Finding[] = [
+    {
+      id: `kotfluegel-${axle}`,
+      group: "freigang",
+      level,
+      weight: level === "rot" ? Math.max(0, -gap) : 0,
+      title: gap < 0 ? `Reifen streift ${at}${level === "rot" ? (still ? " im Stand" : "") : " wahrscheinlich"}` : level === "gruen" ? `Luft zum Kotflügel ${at}` : `${NAME[axle]} nur wenig Luft zum Kotflügel`,
+      value: gap < 0 ? "streift" : `${about}${mm(gap)}`,
+      detail: `${still ? "Im Stand" : "In dieser Lage"} liegt die engste Stelle ${where}${gap < 0 ? `: Dort fehlen ${about}${mm(-gap)}` : ""}.${rough}`,
+      cut: { axle, deg: r.gap.angle },
+    },
+  ];
+
+  const own = axle === "front" ? d.fitment.bumpTravelFront.value : d.fitment.bumpTravelRear.value;
+  const need = own ?? BUMP_USUAL;
+  const { travel, max, at: hit } = r.contact;
+  const [low, high] = r.contactRange.map((v) => v ?? max) as [number, number];
+  const free = travel === null || travel >= need;
+  const range = Math.round(high) - Math.round(low) >= 4 ? ` Je nach wahrer Lage der Kante sind es ${Math.round(low)} bis ${r.contactRange[1] === null ? `über ${max}` : Math.round(high)} mm.` : "";
+  out.push({
+    id: `einfedern-${axle}`,
+    group: "freigang",
+    // ob es am Ende reicht, hängt an der wahren Lage der Kante: dann bleibt es offen
+    level: low >= need ? "gruen" : free ? "unbekannt" : own !== null && high < own ? "rot" : "gelb",
+    weight: Math.max(0, need - (travel ?? max)) / 100,
+    title: low >= need ? `Federweg ${at} frei` : free ? `Federweg ${at} vermutlich frei` : `${NAME[axle]} streift es beim Einfedern`,
+    value: travel === null ? `über ${max} mm` : `${about}${mm(travel)}`,
+    detail:
+      (travel === null
+        ? `Auch ${max} mm eingefedert bleibt der Reifen frei.`
+        : travel < 1
+          ? "Schon im Stand fehlt der Platz, um einzufedern."
+          : `Federt das Rad ab dem Stand ${about}${mm(travel)} ein, berührt der Reifen den Kotflügel ${whereOnArch(hit.angle)}.${range}`) +
+      (own !== null ? ` Bis zum Anschlagpuffer hast du ${own} mm gemessen.` : ` Auf schlechter Straße federt ein Rad bis etwa ${BUMP_USUAL} mm ein. Wie weit deins kommt, zeigt ein Kabelbinder am Dämpferrohr.`),
+    cut: { axle, deg: hit.angle },
+  });
+
+  const beyond = r.beyondStock;
+  const law = "Räder brauchen eine ausreichende Abdeckung (§ 36a StVZO). Gutachten verlangen sie von 30° vor bis 50° hinter der Radmitte über die volle Reifenbreite.";
+  if (!tol) {
+    const m = r.cover.margin;
+    out.push({
+      id: `abdeckung-${axle}`,
+      group: "freigang",
+      level: m >= 0 ? "gruen" : "rot",
+      weight: Math.max(0, -m),
+      title: m >= 0 ? `Radabdeckung ${at} reicht` : `Reifen steht ${at} über`,
+      value: mm(Math.abs(m)),
+      detail: `${law} ${m >= 0 ? `Der Reifen bleibt ${mm(m)} hinter der Kante.` : `Der Reifen steht ${mm(-m)} über die Kante hinaus.`}`,
+      cut: { axle, deg: r.cover.angle },
+    });
+  } else {
+    const more = beyond > 0.5;
+    out.push({
+      id: `abdeckung-${axle}`,
+      group: "freigang",
+      level: more ? "gelb" : "gruen",
+      weight: more ? beyond / 100 : 0,
+      title: more ? `Radabdeckung ${at} prüfen` : `Radabdeckung ${at} wie ab Werk`,
+      value: Math.abs(beyond) < 0.5 ? "gleich" : `${mm(Math.abs(beyond))} ${more ? "weiter außen" : "besser"}`,
+      detail: `${law} Verglichen mit den Rädern ab Werk auf Serienhöhe steht der Reifen ${Math.abs(beyond) < 0.5 ? "gleich weit außen" : `${mm(Math.abs(beyond))} weiter ${more ? "außen. Ob die Reserve reicht, zeigt nur Nachmessen" : "innen"}`}.`,
+      cut: { axle, deg: r.cover.angle },
+    });
+  }
+  return out;
+}
+
+function clearance(axle: AxleKey, f: AxleFitment, around: Finding[] | null): Finding[] {
   if (!f.cases.length) return f.missing ? [{ id: `frei-${axle}`, group: "freigang", level: "unbekannt", title: `Freigang ${NAME[axle].toLowerCase()}`, value: "–", detail: f.missing }] : [];
   // je Stelle der ungünstigste Lastfall
-  const ids = f.cases[0]!.checks.map((c) => c.id);
-  return ids.map((id) => {
+  // „oben“ und „aussen“ sind in der Rechnung rund um den Radlauf enthalten
+  const ids = f.cases[0]!.checks.map((c) => c.id).filter((id) => !around || (id !== "oben" && id !== "aussen"));
+  const rest = ids.map((id) => {
     const all = f.cases.map((k) => ({ id, load: k.load.name, c: k.checks.find((x) => x.id === id)! }));
     const known = all.filter((x) => x.c.value !== null);
     const w = known.length ? known.reduce((a, b) => (b.c.value! < a.c.value! ? b : a)) : all[0]!;
@@ -108,6 +198,7 @@ function clearance(axle: AxleKey, f: AxleFitment): Finding[] {
     }
     return { id: `${id}-${axle}`, group: "freigang", level: w.c.status, title: v < 0 ? `${n.name} ${at} streift` : `${n.name} ${at}`, value: mm(v), detail: `${load[0]!.toUpperCase()}${load.slice(1)}: ${w.c.note}.` } satisfies Finding;
   });
+  return [...(around ?? []), ...rest];
 }
 
 function tire(s: Setup, axle: AxleKey): Finding {
@@ -152,8 +243,8 @@ export function findings(d: E46Data, s: Setup, c: Computed): Finding[] {
   return [
     height("front", s.heightFront, d.limits.minHeightFront.value ?? 0),
     height("rear", s.heightRear, d.limits.minHeightRear.value ?? 0),
-    ...clearance("front", c.fitFront),
-    ...clearance("rear", c.fitRear),
+    ...clearance("front", c.fitFront, arch(d, s, c, "front")),
+    ...clearance("rear", c.fitRear, arch(d, s, c, "rear")),
     tire(s, "front"),
     tire(s, "rear"),
     ...speedo(s),

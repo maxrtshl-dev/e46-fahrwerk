@@ -1,14 +1,16 @@
 // Radhaus-Rechnung für den eingestellten Stand: kleinster Abstand zum Kotflügel, Kontakt beim Einfedern, Radabdeckung.
-import { archGap, contactTravel, coverage, freeTravel, type ArchGap, type ArchPose, type Contact, type Cover, type Profile } from "../core/arch";
+import { archAt, archGap, contactTravel, coverage, freeTravel, planeAngle, type ArchCut, type ArchGap, type ArchPose, type Contact, type Cover, type Profile } from "../core/arch";
 import type { E46Data } from "../core/data";
 import { req } from "../core/data";
 import { frontGeometryFromData, solveFront } from "../core/frontMcPherson";
 import { rearGeometryFromData, solveRear } from "../core/rearAxle";
+import { wheelTravel } from "../core/rideHeight";
 import { ARCHES } from "../db/arch";
 import { section, tireShape, type TireSpec } from "../shape/tireShape";
 import { parseTireSize, sectionWidthOnRim } from "../core/tire";
 import { parseDegMin } from "../core/units";
 import { norm } from "../db/tires";
+import type { CarStageState, Side } from "../stage/car/stage";
 import type { Computed } from "./compute";
 import { sectionWidth, tireSpec, type AxleKey } from "./stageState";
 import { baseData, type Setup } from "./store";
@@ -89,7 +91,19 @@ function stockCover(axle: AxleKey, edge: number): number {
 
 const moved = (p: Profile, by: number): Profile => p.map(([a, r]) => [a + by, r] as const);
 
-export function archCheck(d: E46Data, s: Setup, c: Computed, axle: AxleKey): ArchCheck | null {
+/** Alles, was die Rechnungen am Radlauf einer Achse gemeinsam brauchen. */
+interface Base {
+  profile: Profile;
+  edge: number;
+  tolerance: number;
+  flangeGuess: boolean;
+  /** Lage im Radhaus nach t mm Einfedern ab dem Stand; dy verschiebt die Kante. */
+  pose: (t: number, dy?: number) => ArchPose;
+  /** Einfederweg je Seite in der eingestellten Belastung, ab dem Stand. */
+  load: Record<Side, number>;
+}
+
+function setup(d: E46Data, s: Setup, c: Computed, axle: AxleKey): Base | null {
   const front = axle === "front";
   const h = front ? s.heightFront : s.heightRear;
   const edgeVal = front ? d.fitment.fenderLateralFront : d.fitment.fenderLateralRear;
@@ -97,52 +111,112 @@ export function archCheck(d: E46Data, s: Setup, c: Computed, axle: AxleKey): Arc
   const spec = tireSpec(s, axle);
   if (h === null || !spec || edgeVal.value === null) return null;
   const w = s.wheels[axle];
-  const profile = moved(tireProfile(spec), w.spacer - w.et);
   const edge = edgeVal.value;
   const flange = flangeVal.value ?? 0;
-  const field = ARCHES[axle];
-  try {
-    let kin: (t: number) => { camberDeg: number; out: number };
-    if (front) {
-      const g = frontGeometryFromData(d);
-      const at = (t: number) => solveFront(g, { travel: c.lowering + t, strutTopShiftInward: c.strutShift, staticRadius: w.staticRadius });
-      const y0 = at(0).wheelCenter.y;
-      kin = (t) => {
-        const r = at(t);
-        return { camberDeg: r.camberBodyDeg, out: r.wheelCenter.y - y0 };
-      };
-    } else {
-      const g = rearGeometryFromData(d);
-      const low = req(d.vehicle.stockHeightRear) - h;
-      const at = (t: number) => solveRear(g, low + t, { camberOffsetDeg: s.camberOffsetRearDeg, staticRadius: w.staticRadius });
-      const y0 = at(0).wheelCenter.y;
-      kin = (t) => {
-        const r = at(t);
-        return { camberDeg: r.camberBodyDeg, out: r.wheelCenter.y - y0 };
-      };
-    }
-    const pose = (t: number, dy = 0): ArchPose => {
+  let kin: (t: number) => { camberDeg: number; out: number };
+  let load: Record<Side, number>;
+  if (front) {
+    const g = frontGeometryFromData(d);
+    const at = (t: number) => solveFront(g, { travel: c.lowering + t, strutTopShiftInward: c.strutShift, staticRadius: w.staticRadius });
+    const y0 = at(0).wheelCenter.y;
+    kin = (t) => {
+      const r = at(t);
+      return { camberDeg: r.camberBodyDeg, out: r.wheelCenter.y - y0 };
+    };
+    load = { right: (c.axle?.right.travel ?? c.lowering) - c.lowering, left: (c.axle?.left.travel ?? c.lowering) - c.lowering };
+  } else {
+    const g = rearGeometryFromData(d);
+    const low = req(d.vehicle.stockHeightRear) - h;
+    const at = (t: number) => solveRear(g, low + t, { camberOffsetDeg: s.camberOffsetRearDeg, staticRadius: w.staticRadius });
+    const y0 = at(0).wheelCenter.y;
+    kin = (t) => {
+      const r = at(t);
+      return { camberDeg: r.camberBodyDeg, out: r.wheelCenter.y - y0 };
+    };
+    const side = (outer: boolean) => wheelTravel({ lowering: low, bump: s.bump, rollDeg: s.roll, track: req(d.vehicle.trackRear), outer }) - low;
+    load = { right: side(true), left: side(false) };
+  }
+  return {
+    profile: moved(tireProfile(spec), w.spacer - w.et),
+    edge,
+    tolerance: edgeVal.tolerance ?? 0,
+    flangeGuess: flangeVal.confidence === "Annahme",
+    pose: (t, dy = 0) => {
       const k = kin(t);
       return { height: h - t, edge: edge + dy - k.out, camberDeg: k.camberDeg, flange };
-    };
+    },
+    load,
+  };
+}
+
+export function archCheck(d: E46Data, s: Setup, c: Computed, axle: AxleKey): ArchCheck | null {
+  const field = ARCHES[axle];
+  try {
+    const b = setup(d, s, c, axle);
+    if (!b) return null;
+    const { profile, pose, tolerance: tol } = b;
     // eingestellte Belastung: das weiter einfedernde Rad
-    const load = front ? Math.max(c.axle?.left.travel ?? c.lowering, c.axle?.right.travel ?? c.lowering) - c.lowering : (c.rear?.travelOuter ?? 0) - (c.rear?.lowering ?? 0);
-    const now = pose(Number.isFinite(load) ? load : 0);
-    const tol = edgeVal.tolerance ?? 0;
+    const now = pose(Math.max(b.load.right, b.load.left));
     const contact = contactTravel(field, profile, (t) => pose(t), TRAVEL_MAX, 9);
     const reach = (dy: number) => freeTravel(field, profile, (t) => pose(t, dy), TRAVEL_MAX, 9);
-    const cover = coverage(field, widest(profile, (sectionWidth(s, axle) ?? spec.widthMm) * OPERATING_WIDTH, w.spacer - w.et), pose(0));
+    const w = s.wheels[axle];
+    const cover = coverage(field, widest(profile, (sectionWidth(s, axle) ?? tireSpec(s, axle)!.widthMm) * OPERATING_WIDTH, w.spacer - w.et), pose(0));
     return {
       pose: now,
       gap: archGap(field, profile, now),
       contact,
       contactRange: tol ? [reach(-tol), reach(tol)] : [contact.travel, contact.travel],
       cover,
-      beyondStock: stockCover(axle, edge) - cover.margin,
+      beyondStock: stockCover(axle, b.edge) - cover.margin,
       tolerance: tol,
-      flangeGuess: flangeVal.confidence === "Annahme",
+      flangeGuess: b.flangeGuess,
     };
   } catch {
     return null; // außerhalb des Fahrwerksmodells
+  }
+}
+
+/** Lage aller vier Räder zur Karosserie in der eingestellten Belastung, für die drehbare Bühne. */
+export function wheelPoses(d: E46Data, s: Setup, c: Computed): CarStageState["poses"] | null {
+  const axle = (a: AxleKey) => {
+    const b = setup(d, s, c, a);
+    return b && { right: b.pose(b.load.right), left: b.pose(b.load.left) };
+  };
+  try {
+    const [front, rear] = [axle("front"), axle("rear")];
+    return front && rear && { front, rear };
+  } catch {
+    return null;
+  }
+}
+
+/** Bereich, den der Schnitt am Radlauf abfährt; reicht über den Bereich der Radabdeckung hinaus. */
+export const CUT_FROM = 55;
+export const CUT_TO = 145;
+
+export interface ArchView {
+  pose: ArchPose;
+  at: ArchCut;
+  /** Abstand rund um den Radlauf, für das Farbband. */
+  strip: { deg: number; gap: number }[];
+  /** Engste Stelle im abgefahrenen Bereich. */
+  tight: { deg: number; gap: number };
+  tolerance: number;
+}
+
+/** Schnitt an einer Stelle des Radlaufs; deg = null: an der engsten. */
+export function archView(d: E46Data, s: Setup, c: Computed, axle: AxleKey, side: Side, deg: number | null): ArchView | null {
+  const field = ARCHES[axle];
+  try {
+    const b = setup(d, s, c, axle);
+    if (!b) return null;
+    const pose = b.pose(b.load[side]);
+    const strip: ArchView["strip"] = [];
+    for (let a = CUT_FROM; a <= CUT_TO; a += 5) strip.push({ deg: a, gap: archAt(field, b.profile, pose, a).gap.gap });
+    const g = archGap(field, b.profile, pose, CUT_FROM, CUT_TO);
+    const tight = { deg: Math.min(CUT_TO, Math.max(CUT_FROM, planeAngle(g.body, pose.camberDeg))), gap: g.gap };
+    return { pose, at: archAt(field, b.profile, pose, deg ?? tight.deg), strip, tight, tolerance: b.tolerance };
+  } catch {
+    return null;
   }
 }
