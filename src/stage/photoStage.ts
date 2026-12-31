@@ -49,9 +49,32 @@ export interface PhotoView {
 }
 
 const WHEELBASE = (i: PhotoInfo) => i.front.center[0] - i.rear.center[0];
-/** Seitenwand: unten senkrecht, ab der Schulterlinie zum Dach hin eingezogen. */
-const sideY = (z: number) => (z < 800 ? 868 : z < 1330 ? 868 - ((z - 800) / 530) * 308 : 560 - Math.min(400, (z - 1330) * 8));
+/** Außenfläche des Wagens am Radlauf, mm neben der Fahrzeugmitte. */
+const FENDER = 868;
 const PITCH_AXIS = 600;
+
+/** Grobe Hülle des Coupés als zwei konvexe Körper (Rumpf und Kabine), Ebenen a·x + b·|y| + c·z ≤ d.
+ *  Sie sagt nur, wie weit ein Fotopunkt von der Kamera weg ist – dafür reicht sie auf wenige cm. */
+const HULL: [number, number, number, number][][] = [
+  [
+    [0, 1, 0, FENDER],
+    [0, 0.8646, 0.5024, 1152.4],
+    [1, 0, 0, 735],
+    [0.7906, 0.6122, 0, 887.2],
+    [0.23, 0, 0.9732, 830.8],
+    [-1, 0, 0, 3735],
+    [-0.7906, 0.6122, 0, 3259],
+    [0, 0, 1, 1000],
+    [0, -1, 0, FENDER],
+  ],
+  [
+    [0, 0.8646, 0.5024, 1152.4],
+    [0, 0, 1, 1372],
+    [0.4771, 0, 0.8788, 628.9],
+    [-0.36, 0, 0.933, 2160],
+    [0, -1, 0, 640],
+  ],
+];
 
 export function lobeEnv(l: PhotoInfo["light"]["lobes"]): EnvFn {
   const q = l.map(([az, el, br, w]) => {
@@ -230,11 +253,32 @@ export class PhotoStage {
     const uv = geo.getAttribute("uv") as THREE.BufferAttribute;
     this.bodyRest = new Float32Array(pos.count * 2);
     this.bodyPts = new Float32Array(pos.count * 3);
+    const far = new Float32Array(pos.count);
     for (let i = 0; i < pos.count; i++) {
       const px = bx + uv.getX(i) * bw;
       const py = by + (1 - uv.getY(i)) * bh;
       this.bodyRest.set([px, py], i * 2);
-      this.bodyPts.set(this.onSide(px, py), i * 3);
+      far[i] = this.onBody(px, py);
+    }
+    // Tiefe über das Gitter glätten: Sprünge an Spiegel und Scheibe würden das Blech verziehen
+    const cols = nx + 1;
+    for (let pass = 0; pass < 3; pass++) {
+      const old = far.slice();
+      for (let i = 0; i < pos.count; i++) {
+        let sum = 0;
+        let n = 0;
+        for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+          const [c, q] = [(i % cols) + dx, Math.floor(i / cols) + dy];
+          if (c < 0 || c >= cols || q < 0 || q > ny) continue;
+          sum += old[q * cols + c]!;
+          n++;
+        }
+        far[i] = sum / n;
+      }
+    }
+    for (let i = 0; i < pos.count; i++) {
+      const d = this.ray(this.bodyRest[i * 2]!, this.bodyRest[i * 2 + 1]!);
+      for (let k = 0; k < 3; k++) this.bodyPts[i * 3 + k] = info.C[k]! + far[i]! * d[k]!;
     }
     pos.setUsage(THREE.DynamicDrawUsage);
     this.body = new THREE.Mesh(geo, raw(BODY_VERT, BODY_FRAG, { ...share, uBody: { value: body } }, true));
@@ -248,31 +292,62 @@ export class PhotoStage {
     this.placeBody(0, 0);
   }
 
-  /** Fotopunkt → Punkt auf der Seitenwand. */
-  private onSide(px: number, py: number): [number, number, number] {
-    const { R, C, f, size, side } = this.info;
+  /** Sehstrahl eines Fotopunkts im Fahrzeugsystem. */
+  private ray(px: number, py: number): [number, number, number] {
+    const { R, f, size } = this.info;
     const a = (px - size[0] / 2) / f;
     const b = (py - size[1] / 2) / f;
-    const d = [R[0]! * a + R[3]! * b + R[6]!, R[1]! * a + R[4]! * b + R[7]!, R[2]! * a + R[5]! * b + R[8]!] as const;
-    let z = 700;
-    let t = 0;
-    for (let i = 0; i < 12; i++) {
-      t = (side * sideY(z) - C[1]) / d[1];
-      z = 0.5 * z + 0.5 * (C[2] + t * d[2]);
+    return [R[0]! * a + R[3]! * b + R[6]!, R[1]! * a + R[4]! * b + R[7]!, R[2]! * a + R[5]! * b + R[8]!];
+  }
+
+  /** Entfernung (Vielfaches des Sehstrahls), in der der Fotopunkt den Wagen trifft. */
+  private onBody(px: number, py: number): number {
+    const { C, side } = this.info;
+    const d = this.ray(px, py);
+    let best = 0;
+    let gap = Infinity;
+    for (const planes of HULL) {
+      let t0 = 0;
+      let t1 = Infinity;
+      for (const [a, b, c, w] of planes) {
+        const n = a * d[0] + b * side * d[1] + c * d[2];
+        const t = (w - (a * C[0] + b * side * C[1] + c * C[2])) / n;
+        if (n < 0) t0 = Math.max(t0, t);
+        else if (n > 0) t1 = Math.min(t1, t);
+      }
+      const miss = Math.max(0, t0 - t1);
+      const t = miss > 0 ? (t0 + t1) / 2 : t0;
+      if (miss < gap || (miss === gap && t < best)) {
+        gap = miss;
+        best = t;
+      }
     }
-    return [C[0] + t * d[0], C[1] + t * d[1], C[2] + t * d[2]];
+    return best;
   }
 
   private makeLayer(axle: Axle, share: Record<string, THREE.IUniform>): Layer {
     const u = lightUniforms();
     u.uEnv.value = this.env.texture;
     u.uEnvLod.value = Math.log2(this.env.width) - 3;
-    u.uCar.value.set(868, 0.1, 1, this.info.side);
+    u.uCar.value.set(FENDER, 0.1, 1, this.info.side);
     u.uArch.value.set(0, 0, 0, 1);
     const p = this.info[axle];
-    const [cx, cy, depth] = project(this.info, ...p.center);
-    const half = Math.ceil((392 * this.info.f) / depth);
-    const crop = { x: Math.round(cx) - half, y: Math.round(cy) - half, w: 2 * half, h: 2 * half };
+    // Ausschnitt: Hülle eines großen Rads samt Überstand und Breite nach innen
+    const n = outward(this.info.side, p.camberDeg, p.steerDeg);
+    const box = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const y of [70, -290]) {
+      for (let k = 0; k < 24; k++) {
+        const w = (k / 24) * 2 * Math.PI;
+        const [px, py] = project(this.info, p.center[0] + n.x * y + 345 * Math.cos(w), p.center[1] + n.y * y, p.center[2] + n.z * y + 345 * Math.sin(w));
+        box[0] = Math.min(box[0]!, px);
+        box[1] = Math.min(box[1]!, py);
+        box[2] = Math.max(box[2]!, px);
+        box[3] = Math.max(box[3]!, py);
+      }
+    }
+    const crop = { x: Math.floor(box[0]! / 2) * 2 - 2, y: Math.floor(box[1]! / 2) * 2 - 2, w: 0, h: 0 };
+    crop.w = Math.ceil((box[2]! - crop.x) / 2) * 2 + 2;
+    crop.h = Math.ceil((box[3]! - crop.y) / 2) * 2 + 2;
     const shot = new Shot(this.gl, u, this.lights, { width: crop.w * 2, height: crop.h * 2, shadow: this.o.shadow ?? 1024 });
     shot.radius = 420;
     const l = this.info.light;
@@ -360,13 +435,13 @@ export class PhotoStage {
     s.lineTo(x0, low);
     s.closePath();
     const wall = new THREE.Mesh(new THREE.ShapeGeometry(s), occMat);
-    wall.applyMatrix4(new THREE.Matrix4().makeBasis(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, -1, 0)).setPosition(0, side * 868, 0));
+    wall.applyMatrix4(new THREE.Matrix4().makeBasis(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, -1, 0)).setPosition(0, side * FENDER, 0));
     const top = Math.max(...pts.map((q) => q[1]));
     const roof = new THREE.Mesh(new THREE.PlaneGeometry(2200, 1500), occMat);
-    roof.position.set(p.center[0], side * (868 - 750), top + 25);
+    roof.position.set(p.center[0], side * (FENDER - 750), top + 25);
     const inner = new THREE.Mesh(new THREE.PlaneGeometry(2200, 700), occMat);
     inner.rotation.x = Math.PI / 2;
-    inner.position.set(p.center[0], side * (868 - 330), top - 80);
+    inner.position.set(p.center[0], side * (FENDER - 330), top - 80);
     l.occluders = [wall, roof, inner];
     for (const m of l.occluders) {
       m.layers.set(SHADOW_ONLY);

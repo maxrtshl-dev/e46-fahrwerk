@@ -169,6 +169,8 @@ export function faceMesh(spec: FaceSpec): Mesh {
   const h = spec.spacing ?? 4.2;
   const fine = Math.min(1.7, h * 0.42);
   const pts: Pt[] = [];
+  /** Wo die Steigung gemessen wird – an der Kontur ein Stück im Material, sonst am Punkt selbst. */
+  const probe: Pt[] = [];
   const sieve = new Sieve();
   const openings = spec.openings.map((o) => {
     const q = resample(o.line, fine, true);
@@ -181,16 +183,17 @@ export function faceMesh(spec: FaceSpec): Mesh {
     const r = Math.hypot(x, y);
     return r >= spec.bore - 1e-6 && r <= spec.outer + 1e-6 && !near.some((p) => inside(p, x, y));
   };
-  const add = (x: number, y: number, gap: number, force = false, tag = 0) => {
-    if (!inSector(x, y) || (!force && !solid(x, y))) return;
+  const add = (x: number, y: number, gap: number, force = false, tag = 0, at: Pt = [x, y]) => {
+    if (!inSector(x, y) || Math.hypot(x, y) > spec.outer + 1e-6 || (!force && !solid(x, y))) return;
     if (!sieve.free(x, y, gap, tag)) return;
     sieve.put(x, y, tag);
     pts.push([x, y]);
+    probe.push(at);
   };
   const c = Math.sin(half);
   const k = Math.cos(half);
   /** Punktpaar auf beiden Sektorrändern: die Sektoren schließen fugenlos an. */
-  const seam = (q: number, gap: number, force: boolean, tag = 0) => {
+  const seam = (q: number, gap: number, force: boolean, tag = 0, off: Pt = [0, 0]) => {
     if (q < spec.bore || q > spec.outer) return;
     for (const m of [-1, 1]) {
       const x = m * q * c * (1 - 1e-9);
@@ -198,9 +201,14 @@ export function faceMesh(spec: FaceSpec): Mesh {
       if ((force || solid(x, y)) && sieve.free(x, y, gap, tag)) {
         sieve.put(x, y, tag);
         pts.push([x, y]);
+        // `off` gilt am rechten Rand; links um die Sektorbreite gedreht
+        const [cw, sw] = m > 0 ? [1, 0] : [Math.cos(2 * half), Math.sin(2 * half)];
+        probe.push([x + off[0] * cw - off[1] * sw, y + off[0] * sw + off[1] * cw]);
       }
     }
   };
+  /** So weit im Material wird an der Kontur die Steigung gemessen. */
+  const EDGE = 0.3;
   /** Parallele zur Kontur im Abstand o. Vorzeichen −1: nach innen. */
   const parallel = (p: Pt[], o: number): Pt[] =>
     p.map((q, i) => {
@@ -212,7 +220,8 @@ export function faceMesh(spec: FaceSpec): Mesh {
   // Im Bereich einer Fensterwand bestimmen deren Zeilen das Netz, nicht die einer Tasche daneben
   const zones = openings.map((o) => ({ reach: edgeReach(o.wall) + 0.4, f: new DistanceField(replicate([o.line], spec.repeat).map((p) => ({ p, closed: true })), edgeReach(o.wall) + 1) }));
   const inWall = (x: number, y: number) => zones.some((z) => z.f.at(x, y) < z.reach);
-  const rings: { p: Pt[]; gap: number; exact: boolean; recess?: boolean; tag: number }[] = [];
+  /** late = Reihen außerhalb der Wand: erst nach allen Wänden, sonst verdrängen sie deren Punkte. */
+  const rings: { p: Pt[]; gap: number; exact: boolean; recess?: boolean; late?: boolean; tag: number }[] = [];
   let tag = 0;
   for (const o of openings) {
     const reach = edgeReach(o.wall);
@@ -222,7 +231,7 @@ export function faceMesh(spec: FaceSpec): Mesh {
     const list = [0, ...(line > 1.4 ? [line * 0.5] : []), ...Array.from({ length: n + 1 }, (_, i) => line + ((reach - line) * i) / n), reach + 1.1, reach + 2.8, reach + 5.2];
     for (const q of replicate([o.line], spec.repeat)) {
       tag++;
-      for (const d of list) rings.push({ p: parallel(q, d), gap: fine * 0.6, exact: d === 0, tag });
+      for (const d of list) rings.push({ p: parallel(q, d), gap: fine * 0.6, exact: d === 0, late: d > reach + 0.1, tag });
     }
   }
   for (const q of spec.recesses ?? []) {
@@ -232,9 +241,10 @@ export function faceMesh(spec: FaceSpec): Mesh {
     const list = [0.5, 0.03, -0.1, -0.22, -0.4, -0.6, -0.78, -0.9, -1].map((t) => (t === 0.5 ? 0.5 : t * q.wall)).concat(1.7, -q.wall - 0.6, -q.wall - 1.9);
     for (const p of replicate([l], q.repeat ?? spec.repeat)) {
       tag++;
-      for (const d of list) rings.push({ p: parallel(p, d), gap: fine * 0.55, exact: false, recess: true, tag });
+      for (const d of list) rings.push({ p: parallel(p, d), gap: fine * 0.55, exact: false, recess: true, late: d > 0.6 || d < -q.wall - 0.1, tag });
     }
   }
+  rings.sort((a, b) => Number(!!a.late) - Number(!!b.late));
   if (sector) {
     // Erst die Schnittpunkte aller Linien mit dem Sektorrand, dann auffüllen
     for (const { p, gap, exact, tag: g } of rings)
@@ -247,13 +257,28 @@ export function faceMesh(spec: FaceSpec): Mesh {
         const f = sa / (sa - sb);
         const x = a[0] + (b[0] - a[0]) * f;
         const y = a[1] + (b[1] - a[1]) * f;
-        if (y * k + x * c > 0) seam(Math.hypot(x, y), gap * 0.7, exact, g);
+        if (y * k + x * c <= 0) continue;
+        const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+        seam(Math.hypot(x, y), gap * 0.7, exact, g, exact ? [((b[1] - a[1]) * EDGE) / l, (-(b[0] - a[0]) * EDGE) / l] : undefined);
       }
     for (let q = spec.bore; q < spec.outer; q += h * 0.5) seam(q, 1.1, false);
     seam(spec.bore, 0.2, false);
     seam(spec.outer, 0.2, false);
   }
-  for (const { p, exact, tag: g } of rings) if (exact) for (const q of p) add(q[0], q[1], fine * 0.4, true, g);
+  // Schnitt der Linien mit dem Außenrand: dort endet die Speiche, nicht am nächsten Konturpunkt
+  for (const { p, gap, exact, tag: g } of rings)
+    for (let i = 0; i < p.length; i++) {
+      const [a, b] = [p[i]!, p[(i + 1) % p.length]!];
+      const q = onCircle(a, b, spec.outer);
+      if (!q) continue;
+      const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      add(q[0], q[1], gap * 0.7, exact, g, exact ? [(q[0] + ((b[1] - a[1]) * EDGE) / l) * 0.998, (q[1] - ((b[0] - a[0]) * EDGE) / l) * 0.998] : q);
+    }
+  for (const { p, exact, tag: g } of rings) {
+    if (!exact) continue;
+    const inner = parallel(p, EDGE);
+    p.forEach((q, i) => add(q[0], q[1], fine * 0.4, true, g, inner[i]!));
+  }
   for (const { p, gap, exact, recess, tag: g } of rings) if (!exact) for (const q of p) if (!recess || !inWall(q[0], q[1])) add(q[0], q[1], gap, false, g);
   // Ränder
   for (const [r, g] of [
@@ -278,8 +303,8 @@ export function faceMesh(spec: FaceSpec): Mesh {
   pts.forEach(([x, y], i) => {
     const z = depth(x, y);
     // zur Mitte des Materials hin ableiten – jenseits der Kontur ist die Funktion abgeschnitten
-    const gx = slope(depth, x, y, e, 0);
-    const gy = slope(depth, x, y, 0, e);
+    const gx = slope(depth, ...probe[i]!, e, 0);
+    const gy = slope(depth, ...probe[i]!, 0, e);
     grad.set([gx, gy, z], i * 3);
     b.vertex(x, y, -z, gx, gy, 1, x, y);
   });
@@ -303,18 +328,22 @@ export function faceMesh(spec: FaceSpec): Mesh {
   for (const p of near) {
     const n = p.length;
     for (let i = 0; i < n; i++) {
-      const u = p[i]!;
-      const v = p[(i + 1) % n]!;
+      let u = p[i]!;
+      let v = p[(i + 1) % n]!;
       const m: Pt = [(u[0] + v[0]) / 2, (u[1] + v[1]) / 2];
-      const r = Math.hypot(m[0], m[1]);
-      if (!inSector(m[0], m[1]) || r > spec.outer || r < spec.bore) continue;
+      const [ru, rv] = [Math.hypot(u[0], u[1]), Math.hypot(v[0], v[1])];
+      if (!inSector(m[0], m[1]) || Math.min(ru, rv) >= spec.outer || Math.hypot(m[0], m[1]) < spec.bore) continue;
+      const rim = onCircle(u, v, spec.outer);
+      if (rim && ru > rv) u = rim;
+      else if (rim) v = rim;
       const w = p[(i + n - 1) % n]!;
       const x = p[(i + 2) % n]!;
       const at = (q: Pt, a: Pt, b2: Pt) => {
         const z = -depth(q[0], q[1]);
         const nx = -(b2[1] - a[1]);
         const ny = b2[0] - a[0];
-        b.vertex(q[0], q[1], z, nx, ny, 0.12 * Math.hypot(nx, ny), q[0], q[1]);
+        // oben mit der Neigung der Wand beginnen: kein Knick zwischen Wand und Rückwand
+        b.vertex(q[0], q[1], z, nx, ny, 0.2 * Math.hypot(nx, ny), q[0], q[1]);
         return b.vertex(q[0], q[1], z - 7, nx, ny, 0, q[0], q[1]) - 1;
       };
       const i0 = at(u, w, v);
@@ -375,6 +404,18 @@ function flipToShape(tri: Uint32Array, half: Int32Array, pts: Pt[], g: Float64Ar
   }
 }
 
+/** Schnittpunkt einer Strecke mit dem Kreis um den Ursprung, falls sie ihn einmal kreuzt. */
+function onCircle(a: Pt, b: Pt, r: number): Pt | null {
+  const f = (p: Pt) => p[0] * p[0] + p[1] * p[1] - r * r;
+  if (f(a) > 0 === f(b) > 0) return null;
+  const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+  const A = dx * dx + dy * dy;
+  const B = a[0] * dx + a[1] * dy;
+  const w = Math.sqrt(Math.max(0, B * B - A * f(a)));
+  const t = f(a) > 0 ? (-B - w) / A : (-B + w) / A;
+  return [a[0] + dx * t, a[1] + dy * t];
+}
+
 function slope(f: (x: number, y: number) => number, x: number, y: number, ex: number, ey: number): number {
   const c = f(x, y);
   const p = f(x + ex, y + ey) - c;
@@ -418,10 +459,12 @@ export function rimProfile(s: RimSpec): ProfilePoint[] {
   const w = s.J * 25.4 + 2 * FLANGE_TOP;
   const lip: Record<RimSpec["lip"], [number, number, boolean?][]> = {
     // Styling 68: fast ebener Ring, der nach innen immer steiler wird, dann ein Absatz. Lage der
-    // Kante aus der Parallaxe, Neigung aus dem Helligkeitsverlauf über den Ring im Foto.
+    // Kante aus der Parallaxe, Neigung aus dem Helligkeitsverlauf über den Ring im Foto. Dahinter
+    // eine Kehle bis 25 mm Tiefe, dann das ansteigende Bett bis zum Grat bei 57 mm (aus der Nahaufnahme).
     step: [
       [0, 0.4], [-0.25, -0.8], [-0.9, -1.8], [-1.9, -2.35], [-3.4, -2.4], [-6, -2.15], [-9, -1.65], [-12, -0.95], [-15, 0.05], [-17.4, 1.2],
-      [-18.9, 2.4], [-19.8, 4.2], [-20.3, 7.4], [-21.2, 10.8], [-23.6, 14], [-27.6, 18.4], [-32, 23.6], [-36.2, 30], [-39, 38.5], [-40.6, 50], [-41.2, 66], [-41, 82],
+      [-18.9, 2.4], [-19.8, 4.2], [-20.3, 7.4], [-20.9, 11.4], [-22.4, 15.8], [-25.4, 20.2], [-30, 24.4], [-34.4, 29.4], [-38.2, 36.6], [-41.6, 45.6], [-44.6, 54.4],
+      [-45.8, 57.4], [-45.4, 60], [-42.8, 66], [-41.2, 76], [-41, 84],
     ],
     flush: [
       [0, 0.4], [-0.3, -1.2], [-1.2, -2.6], [-2.6, -3.3], [-4.6, -3.4], [-7, -2.7], [-9, -1.2], [-11, 2], [-12.6, 6.5],

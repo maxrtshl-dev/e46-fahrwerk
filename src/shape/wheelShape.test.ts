@@ -75,6 +75,10 @@ describe("Styling 68", () => {
     expect(f18.bore).toBe(31);
   });
 
+  it("endet am Speichenrand glatt: kein Punkt ragt darüber hinaus", () => {
+    expect(bounds(m).r).toBeLessThan(fitDesign(d, 17, d.mountDepth).face.outer + 0.01);
+  });
+
   it("rückt bei kleinerer Einpresstiefe als Ganzes nach innen", () => {
     const deep = fitDesign(d, 17, d.mountDepth + 15);
     expect(deep.cap).toBeCloseTo(d.capDepth + 15);
@@ -103,7 +107,8 @@ describe("Alle Felgendesigns", () => {
     for (const o of d.face.openings)
       for (const [x, y] of o.line) {
         const r = Math.hypot(x, y);
-        expect(r).toBeLessThan(d.face.outer + 20);
+        // Fenster dürfen über den Speichenrand laufen (dort wird geschnitten), aber nie aus der Felge
+        expect(r).toBeLessThan(flangeRadius(d.inch));
         expect(r).toBeGreaterThan(50);
       }
     const holes = (d.face.recesses ?? []).filter((q) => (q.repeat ?? d.face.repeat) !== 5);

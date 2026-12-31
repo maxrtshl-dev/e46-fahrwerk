@@ -55,10 +55,10 @@ uniform float uRough;
 uniform float uCoat;     // Klarlack 0…1
 uniform float uCoatRough;
 uniform float uFlake;
-uniform int uKind;       // 0 glatt, 1 Reifenflanke, 2 Lauffläche, 3 Deckel, 4 Bremsscheibe, 5 Fotofläche
+uniform int uKind;       // 0 glatt, 1 Reifenflanke, 2 Lauffläche, 3 Deckel, 4 Bremsscheibe, 5 Fotofläche, 6 Felgenbett
 uniform sampler2D uSkin;
 uniform vec4 uSkinMap;   // Flanke: 1/Bogenlänge, Höhe in mm, Texel u, Texel v
-uniform vec4 uTread;     // Lauffläche: Teilung, halbe Breite, Tiefe, Drehsinn
+uniform vec4 uTread;     // Lauffläche: Teilung, halbe Breite, Tiefe, Drehsinn; Felgenbett: Schmutzfarbe, Menge
 uniform sampler2D uPhoto;
 uniform vec4 uPhotoMap;  // 1/(2R), Kamerafaktor, Kontrast, Anteil
 uniform vec4 uCar;       // Seitenebene y, Abschattung unter dem Wagen, aktiv, Seite (+1 links, −1 rechts)
@@ -80,11 +80,13 @@ float shadowAt(int i, vec3 p) {
   return mix(mix(TAP(vec2(0, 0)), TAP(vec2(1, 0)), f.x), mix(TAP(vec2(0, 1)), TAP(vec2(1, 1)), f.x), f.y);
 }
 
-/** Licht von unten kommt von der Fahrbahn – und die liegt unter dem Wagen im Dunkeln. */
-float groundShade(vec3 p, vec3 l) {
-  if (l.z >= 0.0 || uCar.z < 0.5) return 1.0;
-  float y = (p.y - l.y * p.z / l.z) * uCar.w;
-  return mix(uCar.y, 1.0, smoothstep(uCar.x - 260.0, uCar.x + 620.0, y));
+/** Licht von unten kommt von der Fahrbahn – und die liegt unter dem Wagen im Dunkeln.
+    soft = Breite des Übergangs am Horizont: raue Flächen sehen dort beides zugleich. */
+float groundShade(vec3 p, vec3 l, float soft) {
+  if (l.z >= soft || uCar.z < 0.5) return 1.0;
+  float y = (p.y + l.y * p.z / max(-l.z, 0.05)) * uCar.w;
+  float s = mix(uCar.y, 1.0, smoothstep(uCar.x - 260.0, uCar.x + 620.0, y));
+  return mix(s, 1.0, smoothstep(-soft, soft, l.z));
 }
 
 vec3 envAt(vec3 d, float rough) { return textureLod(uEnv, vec3(d.x, d.z, -d.y), uEnvLod * rough * (2.0 - rough)).rgb; }
@@ -142,6 +144,13 @@ void main() {
     float ring = hash(vec2(floor(r * 1.7), 3.0));
     base *= 0.85 + 0.25 * ring;
     rough += 0.1 * ring;
+  } else if (uKind == 6) {
+    // Felgenbett: in der Kehle hinter der Lippe sammelt sich Schmutz, nach hinten wird es dunkler
+    float z = -vObj.z;
+    float dirt = smoothstep(7.0, 19.0, z) * (1.0 - 0.62 * smoothstep(24.0, 33.0, z)) + 0.4 * smoothstep(48.0, 90.0, z);
+    base *= mix(vec3(1.0), uTread.xyz, dirt * uTread.w);
+    rough = mix(rough, 0.72, dirt * uTread.w);
+    coat *= 1.0 - 0.75 * dirt * uTread.w;
   } else if (uKind == 5) {
     // Produktfoto auf der Sichtseite: Lage aus der Aufnahme mit endlichem Abstand
     float k = uPhotoMap.x / (1.0 - vObj.z * uPhotoMap.y);
@@ -167,7 +176,7 @@ void main() {
   vec3 P = vWorld + geo * 1.2;
   for (int i = 0; i < LIGHTS; i++) {
     vec3 L = uLightDir[i];
-    float g = groundShade(vWorld, L);
+    float g = groundShade(vWorld, L, 0.03);
     float s = shadowAt(i, P + L * 0.8) * g;
     float nl = dot(N, L);
     // Verdeckung der Spiegelkeule: Lichtproben, gewichtet mit ihrer Nähe zur Spiegelrichtung
@@ -183,10 +192,10 @@ void main() {
   vec2 ab = vec2(-1.04, 1.04) * a004 + k0.zw;
   vec3 Rn = reflect(-V, N);
   Rn = normalize(mix(Rn, N, a * a));
-  vec3 gloss = envAt(Rn, rough) * (f0 * ab.x + ab.y) * groundShade(vWorld, Rn) * cavity;
+  vec3 gloss = envAt(Rn, rough) * (f0 * ab.x + ab.y) * groundShade(vWorld, Rn, 0.04 + 0.55 * rough) * cavity;
   // Klarlack: scharfe Spiegelung, die Verdeckung kommt aus den Lichtproben dazu
   float fc = (0.04 + 0.96 * pow(1.0 - max(dot(geo, V), 0.0), 5.0)) * coat;
-  vec3 mirror = envAt(R, uCoatRough) * fc * groundShade(vWorld, R) + gloss * (1.0 - fc);
+  vec3 mirror = envAt(R, uCoatRough) * fc * groundShade(vWorld, R, 0.05) + gloss * (1.0 - fc);
   lit *= 1.0 - fc;
 
   // Anteil vor der Karosserie: Punkte außerhalb der Seitenebene verdeckt der Kotflügel nicht
@@ -246,7 +255,8 @@ void main() {
   vec4 b = texture(u1, vUv);
   vec4 c = texture(u2, vUv);
   float v = c.g > 1e-6 ? c.r / c.g : 1.0;
-  // kleiner Rest für mehrfach gespiegeltes Licht zwischen hellen Flächen
-  o0 = vec4(a.rgb + b.rgb * mix(0.06, 1.0, v), a.a);
+  // Mehrfach gespiegeltes Licht zwischen hellen Flächen: hebt verdeckte Stellen an (nach Jimenez 2016, Reflexion um 0,6)
+  float m = max(v, ((v * 0.92 - 1.62) * v + 1.7) * v);
+  o0 = vec4(a.rgb + b.rgb * mix(0.05, 1.0, m), a.a);
   o1 = vec4(a.a > 1e-4 ? c.b / a.a : 0.0, v, 0.0, 1.0);
 }`;

@@ -81,7 +81,7 @@ const S68_WINDOW: Pt[] = [
 ];
 const S68_PROFILE: Pt[] = [
   [30, 30.4], [40, 29.6], [60, 27.5], [70, 25.4], [80, 21.8], [90, 16.6], [100, 11.8], [110, 8.8], [120, 7.1], [135, 6.2], [150, 7.2],
-  [165, 10.4], [180, 13.4], [192, 15], [200, 15.6], [206, 15.9], [210, 16.6], [214, 18.5],
+  [165, 10.4], [180, 13.4], [192, 15], [198, 15.5], [201.6, 15.9], [203.8, 17], [205.2, 19.6], [206, 24], [206.6, 30],
 ];
 
 function styling68(): WheelDesign {
@@ -92,12 +92,12 @@ function styling68(): WheelDesign {
     return a[1] + ((b[1] - a[1]) * (r - a[0])) / (b[0] - a[0]);
   };
   const slot = symmetric([
-    ...arc(0, 100.4, 5.7, -90, 0, 7).slice(1), [5.8, 112], [6, 120], [6.3, 130], [6.6, 142], [6.8, 154], [7, 168], [7, 179.4], [6.4, 181.8], [4.6, 183],
+    ...arc(0, 100.4, 5.3, -90, 0, 7).slice(1), [5.4, 112], [5.6, 120], [5.8, 130], [6, 142], [6.2, 154], [6.3, 168], [6.3, 179.4], [5.7, 181.8], [4.1, 183],
   ]);
   const hole = circle(0, 59.8, 3.9, 18);
   const channel: Recess = {
-    line: symmetric([...arc(0, 60.4, 11.9, -90, 0, 9).slice(1), [12, 75], [11.9, 99], [11.6, 119], [11.3, 139], [11, 171], [10.9, 195], [10.9, 212]]),
-    wall: 3.5,
+    line: symmetric([...arc(0, 60.4, 11.9, -90, 0, 9).slice(1), [12, 75], [11.9, 99], [11.6, 119], [11.3, 139], [11.1, 171], [11, 195], [11, 212]]),
+    wall: 2.7,
     // Der Kanal beginnt flach am kleinen Loch und wird zum Schlitz hin tiefer.
     depth: (_x, y) => 7.5 + 13.5 * smoothstep(60, 104, y),
   };
@@ -114,12 +114,12 @@ function styling68(): WheelDesign {
     dish: "disc",
     face: {
       repeat: 5,
-      openings: [{ line: mirrorAt(S68_WINDOW, 36) }, { line: slot, wall: { depth: 9, round: 1.2, steep: 6 } }, { line: hole, wall: { depth: 9, round: 0.7, steep: 9 } }],
+      openings: [{ line: mirrorAt(S68_WINDOW, 36) }, { line: slot, wall: { depth: 9, round: 0.8, steep: 9 } }, { line: hole, wall: { depth: 9, round: 0.7, steep: 9 } }],
       recesses: [channel, ...boltPocket(36, 41.5, face)],
       profile: S68_PROFILE,
-      wall: { depth: 23, round: 3, steep: 4.6 },
+      wall: { depth: 23, round: 2.4, steep: 4.8 },
       crown: { height: 1.3, reach: 20 },
-      outer: 213,
+      outer: 206.6,
       bore: 31,
     },
   };

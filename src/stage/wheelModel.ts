@@ -185,9 +185,9 @@ export function buildWheel(s: WheelSpec, u: LightUniforms, capTexture?: THREE.Te
     return o;
   };
   at(part(rim.face, material(u, look.face), "face"), out);
-  // Im Bett sitzt Bremsstaub: gleiche Farbe, aber dunkler und stumpfer
+  // Das Bett ist lackiert wie der Stern; hinter der Lippe liegt Schmutz
   const f = look.face;
-  at(part(rim.barrel, material(u, { ...f, base: f.base.map((v) => v * 0.5) as Paint["base"], rough: Math.min(0.8, f.rough + 0.12), coat: f.coat * 0.45 }), "barrel"), out);
+  at(part(rim.barrel, material(u, { ...f, base: f.base.map((v) => v * 0.92) as Paint["base"] }, { uKind: 6, uTread: new THREE.Vector4(0.4, 0.375, 0.33, design.lip === "step" ? 1 : 0.55) }), "barrel"), out);
   at(part(rim.lip, material(u, look.lip ?? look.face), "lip"), out);
   at(part(rim.back, material(u, look.lip ?? look.face), "back"), out);
   const cap = capMesh();
