@@ -1,91 +1,264 @@
-import { lazy, Suspense, useEffect, useState } from "react";
-import { Controls } from "../ui/Controls";
-import { DataEditor } from "../ui/DataEditor";
-import { FitmentPanel } from "../ui/Fitment";
-import { FrontView } from "../ui/FrontView";
-import { RearView, RollAxisView } from "../ui/RearView";
-import { ResultsPanel } from "../ui/ResultsPanel";
-import { MeasurementsPanel, WheelsPanel } from "../ui/Wheels";
-import { CoiloverPanel } from "../ui/Coilover";
-import { useComputed } from "./compute";
-import { data, useData, useSetup } from "./store";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FINISHES } from "../stage/finishes";
+import { wheelById } from "../db/wheels";
+import { Stage, type Focus, type StageHandle, type Tag } from "../ui/Stage";
+import { de, Dot } from "../ui/kit/controls";
+import { Icon, type IconName } from "../ui/kit/icons";
+import { Menu, MenuItem } from "../ui/kit/Menu";
+import { Sheet } from "../ui/kit/Sheet";
+import { CamberPanel } from "../ui/panels/CamberPanel";
+import { CheckPanel } from "../ui/panels/CheckPanel";
+import { HeightPanel } from "../ui/panels/HeightPanel";
+import { TirePanel } from "../ui/panels/TirePanel";
+import { VariantsPanel } from "../ui/panels/VariantsPanel";
+import { WheelPanel } from "../ui/panels/WheelPanel";
+import type { TechView } from "../ui/Technik";
+import { computeAll, useComputed } from "./compute";
+import { camber, stageState } from "./stageState";
+import { baseData, initialSetup, useData, useSetup } from "./store";
+import { findings, headline } from "./verdict";
 
-// 3D erst laden, wenn der Reiter geöffnet wird (three.js ist groß)
-const Scene3D = lazy(() => import("../scene/Scene3D"));
+const Technik = lazy(() => import("../ui/Technik"));
 
-type View = "achsen" | "ansicht-3d" | "daten";
-const fromHash = (): View => {
-  const h = window.location.hash.slice(1);
-  return h === "daten" || h === "ansicht-3d" ? h : "achsen";
-};
+type Tab = "hoehe" | "felge" | "reifen" | "sturz" | "pruefen";
+type Page = Tab | "varianten";
+const TABS: { id: Tab; label: string; icon: IconName }[] = [
+  { id: "hoehe", label: "Höhe", icon: "hoehe" },
+  { id: "felge", label: "Felge", icon: "felge" },
+  { id: "reifen", label: "Reifen", icon: "reifen" },
+  { id: "sturz", label: "Sturz", icon: "sturz" },
+  { id: "pruefen", label: "Prüfen", icon: "pruefen" },
+];
+const TITLE: Record<Page, string> = { hoehe: "Höhe", felge: "Felge", reifen: "Reifen", sturz: "Sturz", pruefen: "Prüfen", varianten: "Varianten" };
+
+function useMedia(q: string): boolean {
+  const [on, set] = useState(() => window.matchMedia(q).matches);
+  useEffect(() => {
+    const m = window.matchMedia(q);
+    const f = () => set(m.matches);
+    m.addEventListener("change", f);
+    return () => m.removeEventListener("change", f);
+  }, [q]);
+  return on;
+}
+
+const mounted = stageState(baseData, initialSetup, computeAll(baseData, initialSetup));
 
 export function App() {
   const s = useSetup();
   const d = useData();
   const c = useComputed(d, s);
-  const [view, setView] = useState<View>(fromHash);
+  const wide = useMedia("(min-width: 900px)");
+  const [page, setPage] = useState<Page | null>("hoehe");
+  const [large, setLarge] = useState(false);
+  const [live, setLive] = useState(false);
+  const [focus, setFocus] = useState<Focus>("auto");
+  const [dims, setDims] = useState(true);
+  const [menu, setMenu] = useState<"ansicht" | "mehr" | null>(null);
+  const [tech, setTech] = useState<TechView | null>(null);
+  const [noPhoto, setNoPhoto] = useState(false);
+  const stage = useRef<StageHandle>(null);
+  const [height, setHeight] = useState(window.innerHeight);
   useEffect(() => {
-    const on = () => setView(fromHash());
-    window.addEventListener("hashchange", on);
-    return () => window.removeEventListener("hashchange", on);
+    const f = () => setHeight(window.innerHeight);
+    window.addEventListener("resize", f);
+    return () => window.removeEventListener("resize", f);
   }, []);
-  const own = Object.keys(s.overrides).length;
+
+  const state = useMemo(() => stageState(d, s, c), [d, s, c]);
+  const list = useMemo(() => findings(d, s, c), [d, s, c]);
+  const head = headline(list);
+  const shown: Page = page ?? "hoehe";
+
+  const sheet = Math.min(400, Math.max(264, Math.round(height * 0.44)));
+  const insets = useMemo(() => (wide ? { top: 40, right: 404, bottom: 40, left: 0 } : { top: 60, right: 0, bottom: 82 + (page ? sheet : 0), left: 0 }), [wide, page, sheet]);
+
+  const open = (p: Page) => {
+    setMenu(null);
+    if (!wide && page === p) {
+      setPage(null);
+      return;
+    }
+    setPage(p);
+    setLarge(false);
+  };
+
+  const level = (id: string) => list.find((f) => f.id === id)?.level;
+  const tags = useMemo<Tag[]>(() => {
+    const J = (v: number) => String(v).replace(".", ",");
+    return (["front", "rear"] as const).map((axle): Tag => {
+      const w = s.wheels[axle];
+      const h = axle === "front" ? s.heightFront : s.heightRear;
+      const L = level(`hoehe-${axle}`);
+      if (shown === "felge" || shown === "varianten") return { axle, text: `${J(w.widthJ)}J × ${w.tire.slice(-2)}`, sub: `ET ${w.et}${w.spacer ? ` + ${w.spacer}` : ""}` };
+      if (shown === "reifen") return { axle, text: w.tire, level: level(`reifen-${axle}`) };
+      if (shown === "sturz") return { axle, text: `${de(camber(c, axle) ?? 0, 1)}°` };
+      return { axle, text: h === null ? "–" : `${h} mm`, level: L };
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [s, c, shown, list]);
+
+  const onMissing = useCallback(() => setNoPhoto(true), []);
+  const closeMenu = useCallback(() => setMenu(null), []);
+
+  const save = async () => {
+    setMenu(null);
+    const blob = await stage.current?.picture();
+    if (!blob) return;
+    const file = new File([blob], "e46.jpg", { type: "image/jpeg" });
+    if (navigator.canShare?.({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file] });
+        return;
+      } catch (e) {
+        if ((e as Error).name === "AbortError") return;
+      }
+    }
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "e46.jpg";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  };
+
+  const panel = (
+    <>
+      {shown === "hoehe" && <HeightPanel d={d} c={c} onLive={setLive} />}
+      {shown === "felge" && <WheelPanel d={d} />}
+      {shown === "reifen" && <TirePanel />}
+      {shown === "sturz" && <CamberPanel d={d} c={c} state={state} ghost={mounted} onLive={setLive} />}
+      {shown === "pruefen" && <CheckPanel d={d} c={c} state={state} ghost={mounted} onTech={() => setTech("achsen")} />}
+      {shown === "varianten" && <VariantsPanel />}
+    </>
+  );
+  const wheelName = wheelById(s.design)?.name ?? "Eigene Felge";
+  const finishName = FINISHES.find((f) => f.id === s.finish)?.label ?? "";
 
   return (
-    <div className="app">
-      <header className="top">
-        <div>
-          <h1>E46 Fahrwerk</h1>
-          <p className="sub">
-            {data.meta.vehicle} · {data.meta.coilover}
-          </p>
+    <div className={wide ? "app is-wide" : "app"}>
+      <h1 className="sr-only">E46 Fahrwerk</h1>
+      <Stage ref={stage} photo="seite" state={state} live={live} focus={focus} insets={insets} tags={tags} dims={dims && shown === "hoehe"} onFocus={setFocus} onMissing={onMissing} />
+      {noPhoto && (
+        <div className="no-photo">
+          <p>Hier steht dein E46, sobald ein Fotopaket geladen ist.</p>
         </div>
-        <p className="disclaimer">Modell aus geschätzten Anlenkpunkten. Ersetzt keine Achsvermessung und keine Abnahme.</p>
+      )}
+      <div className="shade-top" />
+
+      <header className="top">
+        <button type="button" className="verdict" onClick={() => open("pruefen")} aria-label={`Ergebnis: ${head.title}`}>
+          <Dot level={head.level} />
+          <span>{head.title}</span>
+          {head.more > 0 && <small>+{head.more}</small>}
+        </button>
+        <div className="top-buttons">
+          <div className="anchor">
+            <button type="button" className="round" aria-label="Ansicht" aria-expanded={menu === "ansicht"} onClick={() => setMenu(menu === "ansicht" ? null : "ansicht")}>
+              <Icon name="ansicht" size={20} />
+            </button>
+            <Menu open={menu === "ansicht"} onClose={closeMenu} label="Ansicht">
+              {(
+                [
+                  ["auto", "Ganzes Auto"],
+                  ["front", "Rad vorn"],
+                  ["rear", "Rad hinten"],
+                ] as const
+              ).map(([f, l]) => (
+                <MenuItem
+                  key={f}
+                  label={l}
+                  checked={focus === f}
+                  onClick={() => {
+                    setFocus(f);
+                    setMenu(null);
+                  }}
+                />
+              ))}
+              <hr />
+              <MenuItem label="Höhenmaße zeigen" checked={dims} onClick={() => setDims(!dims)} />
+            </Menu>
+          </div>
+          <div className="anchor">
+            <button type="button" className="round" aria-label="Mehr" aria-expanded={menu === "mehr"} onClick={() => setMenu(menu === "mehr" ? null : "mehr")}>
+              <Icon name="mehr" size={20} />
+            </button>
+            <Menu open={menu === "mehr"} onClose={closeMenu} label="Mehr">
+              <MenuItem icon="varianten" label="Varianten" onClick={() => open("varianten")} />
+              <MenuItem icon="laden" label="Bild sichern" onClick={() => void save()} />
+              <hr />
+              <MenuItem
+                icon="technik"
+                label="Technik"
+                onClick={() => {
+                  setMenu(null);
+                  setTech("achsen");
+                }}
+              />
+              <MenuItem
+                icon="daten"
+                label="Daten und Messungen"
+                onClick={() => {
+                  setMenu(null);
+                  setTech("daten");
+                }}
+              />
+              <hr />
+              <MenuItem
+                label="Zurück auf Ist-Zustand"
+                onClick={() => {
+                  setMenu(null);
+                  s.reset();
+                }}
+              />
+            </Menu>
+          </div>
+        </div>
       </header>
-      <nav className="tabs" aria-label="Ansicht">
-        <a href="#achsen" className={view === "achsen" ? "tab active" : "tab"} aria-current={view === "achsen" ? "page" : undefined}>
-          Achsen
-        </a>
-        <a href="#ansicht-3d" className={view === "ansicht-3d" ? "tab active" : "tab"} aria-current={view === "ansicht-3d" ? "page" : undefined}>
-          3D
-        </a>
-        <a href="#daten" className={view === "daten" ? "tab active" : "tab"} aria-current={view === "daten" ? "page" : undefined}>
-          Daten & Messungen{own > 0 ? ` · ${own} eigene` : ""}
-        </a>
-      </nav>
-      {view === "achsen" ? (
-        <main className="layout">
-          <div className="col-view">
-            <FrontView c={c} heightFront={s.heightFront} />
-            <ResultsPanel c={c} roll={s.roll} />
-            <RearView c={c} />
-            <RollAxisView c={c} />
-            <FitmentPanel c={c} />
+
+      {wide ? (
+        <aside className="side" aria-label={TITLE[shown]}>
+          <nav className="side-tabs" aria-label="Bereiche">
+            {TABS.map((t) => (
+              <button key={t.id} type="button" aria-pressed={shown === t.id} onClick={() => open(t.id)}>
+                <Icon name={t.icon} />
+                <span>{t.label}</span>
+              </button>
+            ))}
+          </nav>
+          <div className="side-head">
+            <h2>{TITLE[shown]}</h2>
+            {(shown === "felge" || shown === "varianten") && (
+              <p>
+                {wheelName}, {finishName}
+              </p>
+            )}
           </div>
-          <div className="col-side">
-            <Controls />
-            <CoiloverPanel c={c} />
-            <WheelsPanel />
-            <MeasurementsPanel />
+          <div className="side-body" key={shown}>
+            {panel}
           </div>
-        </main>
-      ) : view === "ansicht-3d" ? (
-        <main className="layout">
-          <div className="col-view">
-            <Suspense fallback={<section className="panel"><p className="hint">3D-Ansicht wird geladen …</p></section>}>
-              <Scene3D c={c} s={s} />
-            </Suspense>
-            <ResultsPanel c={c} roll={s.roll} />
-          </div>
-          <div className="col-side">
-            <Controls />
-            <WheelsPanel />
-          </div>
-        </main>
+        </aside>
       ) : (
-        <main>
-          <DataEditor />
-        </main>
+        <>
+          {page && (
+            <Sheet title={TITLE[page]} large={large} onLarge={setLarge} onClose={() => setPage(null)}>
+              {panel}
+            </Sheet>
+          )}
+          <nav className="dock" aria-label="Bereiche">
+            {TABS.map((t) => (
+              <button key={t.id} type="button" aria-pressed={page === t.id} onClick={() => open(t.id)}>
+                <Icon name={t.icon} />
+                <span>{t.label}</span>
+              </button>
+            ))}
+          </nav>
+        </>
+      )}
+
+      {tech && (
+        <Suspense fallback={<div className="full is-loading">Wird geladen …</div>}>
+          <Technik c={c} first={tech} onClose={() => setTech(null)} />
+        </Suspense>
       )}
     </div>
   );

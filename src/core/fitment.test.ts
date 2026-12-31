@@ -27,9 +27,9 @@ describe("Freigang", () => {
   });
 
   it("Styling 68 VA: Felgen- und Schulterlage", () => {
-    // 7,5J = 190,5 mm, ET 41: außen 95,25 − 41 = 54,25; innen −136,25; Horn 6,5
-    expect(front.rim.outer).toBeCloseTo(60.75, 6);
-    expect(front.rim.inner).toBeCloseTo(-142.75, 6);
+    // 7,5J = 190,5 mm, ET 41: außen 95,25 − 41 = 54,25; innen −136,25; Horn 11 (J-Kontur)
+    expect(front.rim.outer).toBeCloseTo(65.25, 6);
+    expect(front.rim.inner).toBeCloseTo(-147.25, 6);
     expect(front.shoulder.outer - (95.25 - 41)).toBeCloseTo((225 - 190.5) / 2, 6);
     expect(front.tireRadius).toBeCloseTo(tireRadius(parseTireSize("225/45 R17")), 6);
   });
@@ -62,7 +62,7 @@ describe("Freigang", () => {
   it("mit Messwerten: Luft = Messung − Kante", () => {
     const f = base({ fenderLateral: 80, innerA: 160, innerB: 165 });
     expect(get("aussen", f).value!).toBeCloseTo(80 - outerShoulderTop(front, -1.4, -1.4).max, 6);
-    expect(get("federbein", f).value!).toBeCloseTo(160 - 142.75, 6);
+    expect(get("federbein", f).value!).toBeCloseTo(160 - 147.25, 6);
     expect(get("teller", f).value!).toBeCloseTo(165 + front.shoulder.inner, 6);
   });
 

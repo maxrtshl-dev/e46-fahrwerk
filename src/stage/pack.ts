@@ -1,0 +1,81 @@
+// Fotopaket: Kulisse, freigestellte Karosserie und Kameradaten. Liegt nicht im öffentlichen
+// Repo – entweder neben der App (foto/<id>/…) oder einmal geladen im Browser gespeichert.
+import type { PhotoInfo, PhotoReference } from "./photoStage";
+
+export interface PhotoPack {
+  info: PhotoInfo;
+  reference: PhotoReference;
+  plateUrl: string;
+  bodyUrl: string;
+  capUrl: string | null;
+}
+
+/** Inhalt einer Paketdatei (.json): Bilder als Data-URL. */
+export interface PackFile {
+  format: "e46-foto";
+  photos: { info: PhotoInfo & { reference: PhotoReference }; plate: string; body: string; cap?: string }[];
+}
+
+const DB = "e46-foto";
+const open = () =>
+  new Promise<IDBDatabase>((ok, no) => {
+    const r = indexedDB.open(DB, 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("pakete");
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => no(r.error);
+  });
+
+async function stored(): Promise<PackFile | null> {
+  try {
+    const db = await open();
+    return await new Promise((ok, no) => {
+      const q = db.transaction("pakete").objectStore("pakete").get("eigenes");
+      q.onsuccess = () => ok((q.result as PackFile | undefined) ?? null);
+      q.onerror = () => no(q.error);
+    });
+  } catch {
+    return null; // Speicher gesperrt (z. B. eingebettete Ansicht)
+  }
+}
+
+export async function savePack(f: PackFile): Promise<void> {
+  const db = await open();
+  await new Promise<void>((ok, no) => {
+    const t = db.transaction("pakete", "readwrite");
+    t.objectStore("pakete").put(f, "eigenes");
+    t.oncomplete = () => ok();
+    t.onerror = () => no(t.error);
+  });
+}
+
+export function parsePack(text: string): PackFile {
+  const f = JSON.parse(text) as PackFile;
+  if (f?.format !== "e46-foto" || !Array.isArray(f.photos) || !f.photos.length) throw new Error("Das ist kein Fotopaket der Fahrwerk-App.");
+  return f;
+}
+
+const cache = new Map<string, Promise<PhotoPack | null>>();
+
+/** Foto laden; null, wenn es keines gibt. */
+export function loadPack(id: string): Promise<PhotoPack | null> {
+  let p = cache.get(id);
+  if (!p) {
+    p = (async () => {
+      const own = (await stored())?.photos.find((x) => x.info.id === id);
+      if (own) return { info: own.info, reference: own.info.reference, plateUrl: own.plate, bodyUrl: own.body, capUrl: own.cap ?? null };
+      try {
+        const r = await fetch(`./foto/${id}/foto.json`);
+        if (!r.ok || !/json/.test(r.headers.get("content-type") ?? "json")) return null;
+        const info = (await r.json()) as PhotoInfo & { reference: PhotoReference; cap?: boolean };
+        if (!info?.bodyBox) return null;
+        return { info, reference: info.reference, plateUrl: `./foto/${id}/platte.jpg`, bodyUrl: `./foto/${id}/wagen.webp`, capUrl: info.cap ? `./foto/${id}/kappe.png` : null };
+      } catch {
+        return null;
+      }
+    })();
+    cache.set(id, p);
+  }
+  return p;
+}
+
+export const forgetPacks = () => cache.clear();

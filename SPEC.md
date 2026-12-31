@@ -153,7 +153,7 @@ Die vollständigen Werte stehen in `e46_data.json`. Zusammenfassung:
 - Reifendurchmesser: `D = Zoll·25,4 + 2 · Breite · Querschnitt/100`
   → 225/40 R18: 457,2 + 180 = **637,2 mm**, r = 318,6 mm (Test!).
 - Statischer Radius: Eingabe, Default `r_stat ≈ r − 13 mm`.
-- Felgenbreite in mm: `J · 25,4` (Maulweite, zwischen den Hörnern). Hornbreite je Seite ≈ 6–7 mm als Parameter.
+- Felgenbreite in mm: `J · 25,4` (Maulweite, zwischen den Hörnern). Hornbreite je Seite als Parameter: J-Kontur nach ISO/ETRTO mindestens 11,0 mm (USTMA TISB 51 No. 1). Bis 2026-12 stand hier 6–7 mm – der Innenfreigang war damit rund 4,5 mm zu günstig.
 - Lage relativ zur Radanlagefläche (positive Werte = Richtung Fahrzeugaußen):
   - Außenkante Felge: `+ (B/2 − ET) + Spurplatte`
   - Innenkante Felge: `− (B/2 + ET) + Spurplatte`

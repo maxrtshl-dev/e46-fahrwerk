@@ -5,6 +5,7 @@ import raw from "../../public/e46_data.json";
 import type { E46Data, Overrides, Preset, Val, WheelSet, WheelStyle } from "../core/data";
 import { applyOverrides, req } from "../core/data";
 import { defaultAlign, type ScanAlign } from "../scene/scanAlign";
+import { describe, variantSetup, type Variant } from "./variants";
 
 /** Daten aus dem Repo, unverändert. */
 export const baseData = raw as unknown as E46Data;
@@ -32,8 +33,14 @@ export interface Setup {
   wheelStyle: WheelStyle;
   /** Gewählter Radsatz aus data.wheels.sets; null = von Hand geändert. */
   wheelSet: string | null;
+  /** Felgendesign und Oberfläche auf der Bühne. */
+  design: string;
+  finish: string;
+  /** Gewähltes Reifenmodell je Achse (Kennung aus db/tires), null = nach Norm. */
+  tireModel: { front: string | null; rear: string | null };
   /** Eigene Werte je Pfad in e46_data.json – Messungen haben Vorrang. */
   overrides: Overrides;
+  variants: Variant[];
   /** Checkliste Messungen: Index in measurementsTodo → erledigt. */
   todoDone: Record<number, boolean>;
   /** Ausrichtung des eigenen Scans (der Scan selbst liegt nur in IndexedDB). */
@@ -46,14 +53,22 @@ interface Store extends Setup {
   set: (p: Partial<Setup>) => void;
   setWheel: (axle: "front" | "rear", p: Partial<WheelSetup>) => void;
   applyWheelSet: (w: WheelSet) => void;
+  setTireModel: (axle: "front" | "rear", id: string | null) => void;
   setOverride: (path: string, v: Val | null) => void;
   replaceOverrides: (o: Overrides) => void;
   toggleTodo: (i: number) => void;
   setScanAlign: (p: Partial<ScanAlign>) => void;
   applyPreset: (p: Preset) => void;
+  saveVariant: () => void;
+  loadVariant: (id: string) => void;
+  dropVariant: (id: string) => void;
+  /** Zurück zum Wagen, wie er dasteht; eigene Messungen und Varianten bleiben. */
+  reset: () => void;
 }
 
 const stockFront = req(baseData.vehicle.stockHeightFront);
+/** Start mit dem Wagen, wie er dasteht. */
+const now = baseData.presets.find((p) => p.name === "Ist-Zustand");
 
 const toSetup = (w: E46Data["wheels"]["current"]["front"]): WheelSetup => ({
   widthJ: w.widthJ ?? 8,
@@ -64,9 +79,9 @@ const toSetup = (w: E46Data["wheels"]["current"]["front"]): WheelSetup => ({
 });
 
 export const initialSetup: Setup = {
-  preset: "Serie",
-  heightFront: stockFront,
-  heightRear: baseData.vehicle.stockHeightRear.value,
+  preset: now ? now.name : "Serie",
+  heightFront: now?.front ?? stockFront,
+  heightRear: now?.rear ?? baseData.vehicle.stockHeightRear.value,
   bump: 0,
   roll: 0,
   camberCorrDeg: 0,
@@ -74,7 +89,11 @@ export const initialSetup: Setup = {
   wheels: { front: toSetup(baseData.wheels.current.front), rear: toSetup(baseData.wheels.current.rear) },
   wheelStyle: baseData.wheels.current.style ?? "styling68",
   wheelSet: baseData.wheels.sets?.[0]?.id ?? null,
+  design: "styling68",
+  finish: "silber",
+  tireModel: { front: null, rear: null },
   overrides: {},
+  variants: [],
   todoDone: {},
   scanAlign: defaultAlign,
 };
@@ -106,8 +125,15 @@ export const useSetup = create<Store>()(
     (set) => ({
       ...initialSetup,
       set: (p) => set({ ...p, preset: "preset" in p ? (p.preset ?? null) : null }),
-      setWheel: (axle, p) => set((st) => ({ wheels: { ...st.wheels, [axle]: { ...st.wheels[axle], ...p } }, wheelSet: null })),
-      applyWheelSet: (w) => set({ wheels: { front: toSetup(w.front), rear: toSetup(w.rear) }, wheelStyle: w.style, wheelSet: w.id }),
+      setWheel: (axle, p) =>
+        set((st) => ({
+          wheels: { ...st.wheels, [axle]: { ...st.wheels[axle], ...p } },
+          wheelSet: null,
+          // andere Größe → Modell gilt nicht mehr
+          tireModel: p.tire && p.tire !== st.wheels[axle].tire ? { ...st.tireModel, [axle]: null } : st.tireModel,
+        })),
+      applyWheelSet: (w) => set({ wheels: { front: toSetup(w.front), rear: toSetup(w.rear) }, wheelStyle: w.style, design: w.style, finish: "silber", wheelSet: w.id, tireModel: { front: null, rear: null } }),
+      setTireModel: (axle, id) => set((st) => ({ tireModel: { ...st.tireModel, [axle]: id } })),
       setOverride: (path, v) =>
         set((st) => {
           const next = { ...st.overrides };
@@ -126,11 +152,25 @@ export const useSetup = create<Store>()(
           bump: 0,
           roll: 0,
         }),
+      saveVariant: () =>
+        set((st) => {
+          const setup = variantSetup(st);
+          const same = st.variants.find((v) => JSON.stringify(v.setup) === JSON.stringify(setup));
+          if (same) return {};
+          return { variants: [{ id: `${Date.now().toString(36)}${st.variants.length}`, name: describe(setup).name, setup }, ...st.variants].slice(0, 24) };
+        }),
+      loadVariant: (id) =>
+        set((st) => {
+          const v = st.variants.find((x) => x.id === id);
+          return v ? { ...v.setup, bump: 0, roll: 0 } : {};
+        }),
+      dropVariant: (id) => set((st) => ({ variants: st.variants.filter((v) => v.id !== id) })),
+      reset: () => set({ ...variantSetup(initialSetup), bump: 0, roll: 0 }),
     }),
     {
       name: "e46-fahrwerk-setup",
       storage: safeStorage,
-      version: 5,
+      version: 6,
       migrate: (old, version) => {
         const o = (old ?? {}) as Partial<Setup> & { measured?: Record<string, number | null> };
         const overrides: Overrides = {};
@@ -145,9 +185,15 @@ export const useSetup = create<Store>()(
           wheels: version < 2 ? initialSetup.wheels : (o.wheels ?? initialSetup.wheels),
           overrides: { ...overrides, ...(o.overrides ?? {}) },
           todoDone: o.todoDone ?? {},
+          variants: o.variants ?? [],
           wheelStyle: o.wheelStyle ?? initialSetup.wheelStyle,
           wheelSet: o.wheelSet === undefined ? initialSetup.wheelSet : o.wheelSet,
           scanAlign: { ...defaultAlign, ...(o.scanAlign ?? {}) },
+          design: o.design ?? o.wheelStyle ?? initialSetup.design,
+          finish: o.finish ?? initialSetup.finish,
+          tireModel: o.tireModel ?? initialSetup.tireModel,
+          // v6: Die alte Grundstellung war die Serie – jetzt ist es der Wagen, wie er dasteht
+          ...(version < 6 && (o.preset === "Serie" || o.preset === "Ist-Zustand") ? { preset: initialSetup.preset, heightFront: initialSetup.heightFront, heightRear: initialSetup.heightRear } : {}),
         } as Store;
       },
     },

@@ -14,7 +14,8 @@ describe("Legal – Teilegutachten", () => {
     expect(status["Serie"]).toEqual(["gruen", "gruen"]);
     expect(status["K · Keil"]).toEqual(["gelb", "gruen"]); // 322 = 2 mm Reserve
     expect(status["Bruder (eingetragen)"]).toEqual(["gruen", "gelb"]); // genau 310
-    expect(status["Ist-Zustand"]![1]).toBe("unbekannt");
+    expect(status["Ist-Zustand"]).toEqual(["rot", "rot"]); // 318/298 aus dem Foto, beide unter der Grenze
+    expect(byId(checkLegal(data, { heightFront: 330, heightRear: null }), "hoeheHA").status).toBe("unbekannt");
   });
   it("unter der Grenze = rot", () => {
     const cs = checkLegal(data, { heightFront: 315, heightRear: 320 });

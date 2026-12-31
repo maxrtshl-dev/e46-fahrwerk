@@ -4,7 +4,7 @@
     "type": "346C",
     "engine": "M52TU B28",
     "coilover": "DTSline (Teilegutachten 14-TAAS-0183/1K)",
-    "version": "2026-11-01g",
+    "version": "2026-12-31a",
     "conventions": "ISO 8855 (x vorn, y links, z oben), mm, Grad dezimal; Sturz negativ = oben innen; Spur positiv = Vorspur; Höhe = Radmitte bis Radlaufkante"
   },
   "limits": {
@@ -90,18 +90,18 @@
       "note": "Toleranz ±10 (Normallage). Früher 365 (Forum, unbestätigt)"
     },
     "currentHeightFront": {
-      "value": 365,
+      "value": 318,
       "unit": "mm",
-      "source": "Fotoschätzung",
+      "source": "Fotovermessung 2026-12-31: Kamera aus dem Felgenhorn 17\" (Ø 471 mm) in drei Fotos kalibriert",
       "confidence": "geschätzt",
-      "note": "360–370 mm, ±10"
+      "note": "±5 mm. Auf ebenem Boden mit dem Zollstock nachmessen (Radmitte → Radlaufkante)."
     },
     "currentHeightRear": {
-      "value": null,
+      "value": 298,
       "unit": "mm",
-      "source": "",
-      "confidence": "Annahme",
-      "note": "unbekannt – messen"
+      "source": "Fotovermessung 2026-12-31: Kamera aus dem Felgenhorn 17\" (Ø 471 mm) in drei Fotos kalibriert",
+      "confidence": "geschätzt",
+      "note": "±5 mm. Liegt damit unter der Mindesthöhe 310 mm aus dem Teilegutachten – unbedingt nachmessen."
     },
     "springRateFront": {
       "value": 48,
@@ -302,8 +302,8 @@
     },
     {
       "name": "Ist-Zustand",
-      "front": 365,
-      "rear": null
+      "front": 318,
+      "rear": 298
     },
     {
       "name": "K · Keil",

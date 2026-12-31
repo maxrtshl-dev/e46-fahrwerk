@@ -7,7 +7,7 @@ describe("Daten", () => {
       "vehicle.currentHeightRear": { value: 352, unit: "mm", source: "Messung Max 2026-11-01", confidence: "gemessen" },
     });
     expect(m.vehicle.currentHeightRear.value).toBe(352);
-    expect(data.vehicle.currentHeightRear.value).toBeNull(); // Original unverändert
+    expect(data.vehicle.currentHeightRear.value).toBe(298); // Original unverändert
     const back = applyOverrides(m, {
       "vehicle.currentHeightRear": { value: 340, unit: "mm", source: "Foto", confidence: "geschätzt" },
     });

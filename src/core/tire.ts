@@ -72,7 +72,7 @@ export interface RimInput {
   widthJ: number;
   et: number; // Einpresstiefe mm
   spacer: number; // Spurplatte je Seite mm
-  hornWidth: number; // Hornbreite je Seite mm (Parameter, typ. 6–7)
+  hornWidth: number; // Hornbreite je Seite mm (J-Kontur: mindestens 11)
 }
 
 export interface LateralEdges {

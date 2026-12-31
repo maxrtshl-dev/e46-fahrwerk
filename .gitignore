@@ -1,3 +1,6 @@
 node_modules/
 dist/
 .DS_Store
+
+# Eigene Fotos bleiben privat (Fotopaket, siehe CLAUDE.md)
+public/foto/

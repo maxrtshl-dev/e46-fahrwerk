@@ -389,7 +389,7 @@ export interface RimSpec {
 }
 
 /** Halbschnitt des Betts, Sichtseite, vom Hornscheitel nach innen. Radius relativ zur Hornkante. */
-function rimProfile(s: RimSpec): ProfilePoint[] {
+export function rimProfile(s: RimSpec): ProfilePoint[] {
   const R = flangeRadius(s.inch);
   const w = s.J * 25.4 + 2 * FLANGE_TOP;
   const lip: Record<RimSpec["lip"], [number, number, boolean?][]> = {

@@ -71,8 +71,8 @@ uniform vec2 uCanvas; uniform vec3 uView;
 vec4 place(vec2 p) { vec2 q = (p - uView.xy) * uView.z; return vec4(q.x / uCanvas.x * 2.0, -q.y / uCanvas.y * 2.0, 0.0, 1.0); }`;
 
 const PLATE_VERT = /* glsl */ `
-in vec3 position; uniform vec2 uSize; out vec2 vPx; ${PLACE}
-void main() { vPx = (position.xy * 0.5 + 0.5) * uSize; gl_Position = place(vPx); }`;
+in vec3 position; out vec2 vPx; uniform vec2 uCanvas; uniform vec3 uView;
+void main() { vPx = uView.xy + vec2(position.x, -position.y) * uCanvas * 0.5 / uView.z; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 
 const PLATE_FRAG = /* glsl */ `
 precision highp float;
@@ -212,6 +212,9 @@ export class PhotoStage {
     tex.dispose();
     pm.dispose();
     const share = { uCanvas: this.canvas, uView: this.viewU };
+    // über den Bildrand hinaus gespiegelt: so füllt das Foto jeden Bildschirm
+    plate.wrapS = plate.wrapT = THREE.MirroredRepeatWrapping;
+    plate.needsUpdate = true;
     const R = info.R;
     const ray = new THREE.Matrix3().set(R[0]!, R[3]!, R[6]!, R[1]!, R[4]!, R[7]!, R[2]!, R[5]!, R[8]!);
     this.plate = new THREE.Mesh(
@@ -360,10 +363,13 @@ export class PhotoStage {
     }
   }
 
-  setState(s: StageState) {
+  /** live = nur die Karosserie bewegen; die Räder folgen beim nächsten vollen Aufruf. */
+  setState(s: StageState, live = false) {
     this.state = s;
     const { front: dF, rear: dR } = this.lift(s);
     this.placeBody(dF, dR);
+    this.dirty = true;
+    if (live && AXLES.every((a) => this.layers[a].ready)) return;
     const foot = this.plate.material.uniforms.uFoot!.value as THREE.Vector4[];
     AXLES.forEach((axle, i) => {
       const l = this.layers[axle];
@@ -398,9 +404,11 @@ export class PhotoStage {
     this.dirty = true;
   }
 
-  setView(v: PhotoView) {
+  /** settle = Ausschnitt steht; erst dann die Räder in passender Feinheit neu rechnen. */
+  setView(v: PhotoView, settle = true) {
     this.view = v;
-    // Feinheit der Räder folgt der Vergrößerung
+    this.dirty = true;
+    if (!settle) return;
     const k = Math.min(3, Math.max(1.5, Math.ceil(v.scale * 2) / 2));
     for (const a of AXLES) {
       const l = this.layers[a];
@@ -418,6 +426,17 @@ export class PhotoStage {
     }
     const [u, v] = project(this.info, x, p[1], z);
     return [(u - this.view.cx) * this.view.scale + this.canvas.value.x / 2, (v - this.view.cy) * this.view.scale + this.canvas.value.y / 2];
+  }
+
+  /** Beide Räder sind mindestens einmal gezeichnet. */
+  get visible() {
+    return AXLES.every((a) => this.layers[a].ready);
+  }
+
+  /** Rad im Foto: Mitte und halbe Höhe in Fotopunkten. */
+  wheelBox(axle: Axle): [number, number, number] {
+    const [x, y, depth] = project(this.info, ...this.info[axle].center);
+    return [x, y, (330 * this.info.f) / depth];
   }
 
   /** Radmitte (Hornebene) im Fahrzeugsystem für den aktuellen Stand. */
