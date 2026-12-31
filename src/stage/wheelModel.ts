@@ -9,6 +9,7 @@ import { FRAG, VERT } from "./shaders";
 import type { LightUniforms } from "./shot";
 import { SKIN_H, SKIN_RELIEF, SKIN_W, tireSkin } from "./tireSkin";
 import { finish, paint, type Paint } from "./finishes";
+import { slim, type SlimOptions } from "../shape/slim";
 
 export { FINISHES } from "./finishes";
 
@@ -44,9 +45,20 @@ const white = (() => {
   return t;
 })();
 
-function material(u: LightUniforms, p: Paint, extra: Partial<Record<string, unknown>> = {}): THREE.RawShaderMaterial {
+/** Womit die Teile gezeichnet werden: Fotobühne (Licht je Bildpunkt) oder drehbare Bühne (Licht je Netzpunkt). */
+export interface PartKit {
+  uniforms: Record<string, THREE.IUniform>;
+  fragment: string;
+  defines: Record<string, unknown>;
+  /** Netze ausdünnen (drehbare Bühne): Name des Teils → Vorgaben; null = Teil weglassen. */
+  slim?: Record<string, SlimOptions | null>;
+}
+const photoKit = (u: LightUniforms): PartKit => ({ uniforms: u, fragment: FRAG, defines: {} });
+
+export function material(kit: PartKit, p: Paint, extra: Partial<Record<string, unknown>> = {}): THREE.RawShaderMaterial {
   const own: Record<string, THREE.IUniform> = {
     uTurn: { value: new THREE.Matrix3() },
+    uBakeAt: { value: 0 },
     uBase: { value: new THREE.Vector3(...p.base) },
     uMetal: { value: p.metal },
     uRough: { value: p.rough },
@@ -61,13 +73,17 @@ function material(u: LightUniforms, p: Paint, extra: Partial<Record<string, unkn
     uPhotoMap: { value: new THREE.Vector4(1, 0, 1, 0) },
   };
   for (const [k, v] of Object.entries(extra)) own[k] = { value: v };
-  return new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: VERT, fragmentShader: FRAG, uniforms: { ...u, ...own }, side: THREE.DoubleSide });
+  return new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: VERT, fragmentShader: kit.fragment, defines: { ...kit.defines }, uniforms: { ...kit.uniforms, ...own }, side: THREE.DoubleSide });
 }
 
 /** Mesh, das seine Normalenmatrix (reine Drehung) selbst nachführt. */
-function part(m: Mesh, mat: THREE.RawShaderMaterial, name: string): THREE.Mesh {
+function makePart(m: Mesh, mat: THREE.RawShaderMaterial, name: string): THREE.Mesh {
   const o = new THREE.Mesh(geometry(m), mat);
   o.name = name;
+  return turning(o, mat);
+}
+
+export function turning<T extends THREE.Mesh | THREE.Points>(o: T, mat: THREE.RawShaderMaterial): T {
   o.frustumCulled = false;
   o.onBeforeRender = () => {
     if (mat.uniforms.uTurn) {
@@ -161,7 +177,7 @@ function caliper(radius: number, deg: number): Mesh {
  * Rad als Gruppe. Ursprung: Radachse in der Radanlagefläche der Nabe; z zeigt nach außen.
  * Bremse bleibt am Fahrzeug, Felge und Reifen wandern mit Einpresstiefe und Platte.
  */
-export function buildWheel(s: WheelSpec, u: LightUniforms, capTexture?: THREE.Texture | null): THREE.Group {
+export function buildWheel(s: WheelSpec, u: LightUniforms, capTexture?: THREE.Texture | null, kit: PartKit = photoKit(u)): THREE.Group {
   const design = wheelDesign(s.design);
   const { rimInch: inch, rimJ: J } = s.tire;
   const mount = (J * 25.4) / 2 + FLANGE_TOP - s.et;
@@ -179,21 +195,25 @@ export function buildWheel(s: WheelSpec, u: LightUniforms, capTexture?: THREE.Te
   const look = finish(s.finish);
   const g = new THREE.Group();
   const out = mount + s.spacer;
+  const part = (m: Mesh, mat: THREE.RawShaderMaterial, name: string) => {
+    const o = kit.slim?.[name];
+    return makePart(o ? slim(m, o) : m, mat, name);
+  };
   const at = (o: THREE.Object3D, z: number, x = 0, y = 0) => {
     o.position.set(x, y, z);
     g.add(o);
     return o;
   };
-  at(part(rim.face, material(u, look.face), "face"), out);
+  at(part(rim.face, material(kit, look.face), "face"), out);
   // Das Bett ist lackiert wie der Stern; hinter der Lippe liegt Schmutz
   const f = look.face;
-  at(part(rim.barrel, material(u, { ...f, base: f.base.map((v) => v * 0.92) as Paint["base"] }, { uKind: 6, uTread: new THREE.Vector4(0.17, 0.16, 0.135, design.lip === "step" ? 1 : 0.5), uPhotoMap: new THREE.Vector4(flangeRadius(inch), 0, 0, 0) }), "barrel"), out);
-  at(part(rim.lip, material(u, look.lip ?? look.face), "lip"), out);
-  at(part(rim.back, material(u, look.lip ?? look.face), "back"), out);
+  at(part(rim.barrel, material(kit, { ...f, base: f.base.map((v) => v * 0.92) as Paint["base"] }, { uKind: 6, uTread: new THREE.Vector4(0.17, 0.16, 0.135, design.lip === "step" ? 1 : 0.5), uPhotoMap: new THREE.Vector4(flangeRadius(inch), 0, 0, 0) }), "barrel"), out);
+  at(part(rim.lip, material(kit, look.lip ?? look.face), "lip"), out);
+  at(part(rim.back, material(kit, look.lip ?? look.face), "back"), out);
   const cap = capMesh();
   const face = design.badge && capTexture ? capTexture : neutralCap();
-  at(part(cap.disc, material(u, CAP, { uKind: 3, uPhoto: face, uPhotoMap: new THREE.Vector4(1 / 68, 0, 1, 1) }), "cap"), out - rim.cap);
-  at(part(cap.ring, material(u, CHROME), "ring"), out - rim.cap);
+  at(part(cap.disc, material(kit, CAP, { uKind: 3, uPhoto: face, uPhotoMap: new THREE.Vector4(1 / 68, 0, 1, 1) }), "cap"), out - rim.cap);
+  at(part(cap.ring, material(kit, CHROME), "ring"), out - rim.cap);
   const bolt = boltMesh();
   const bolts = merge(
     Array.from({ length: 5 }, (_, i) => {
@@ -206,7 +226,7 @@ export function buildWheel(s: WheelSpec, u: LightUniforms, capTexture?: THREE.Te
       return m;
     }),
   );
-  if (!design.covered) at(part(bolts, material(u, STEEL), "bolts"), out - rim.bolt);
+  if (!design.covered) at(part(bolts, material(kit, STEEL), "bolts"), out - rim.bolt);
   if (design.studs) {
     const { count, inset } = design.studs;
     const stud = studMesh();
@@ -222,10 +242,10 @@ export function buildWheel(s: WheelSpec, u: LightUniforms, capTexture?: THREE.Te
         return m;
       }),
     );
-    at(part(all, material(u, CHROME), "studs"), out - rim.lipDepth);
+    at(part(all, material(kit, CHROME), "studs"), out - rim.lipDepth);
   }
   if (design.valve !== undefined && design.lip === "step") {
-    const v = part(valveMesh(), material(u, RUBBER), "valve");
+    const v = part(valveMesh(), material(kit, RUBBER), "valve");
     const a = ((90 - design.valve) * Math.PI) / 180;
     const r = flangeRadius(inch) - 33;
     // Schaft zeigt schräg nach außen und zur Achse
@@ -238,13 +258,13 @@ export function buildWheel(s: WheelSpec, u: LightUniforms, capTexture?: THREE.Te
   }
   const mid = out - (J * 25.4) / 2 - FLANGE_TOP;
   const skin = tireSkin({ size: s.tireText.size, name: s.tireText.name, arc: Math.round(tire.arc), radius: Math.round(tire.radius), blocks: 68 });
-  at(part(tire.outer, material(u, RUBBER, { uKind: 1, uSkin: skin, uSkinMap: new THREE.Vector4(1 / tire.arc, SKIN_RELIEF, 1 / SKIN_W, 1 / SKIN_H) }), "tireOuter"), mid);
-  at(part(tire.tread, material(u, RUBBER, { uKind: 2, uTread: new THREE.Vector4(68, tire.treadHalf, 7, 1) }), "tireTread"), mid);
-  at(part(tire.inner, material(u, RUBBER), "tireInner"), mid);
+  at(part(tire.outer, material(kit, RUBBER, { uKind: 1, uSkin: skin, uSkinMap: new THREE.Vector4(1 / tire.arc, SKIN_RELIEF, 1 / SKIN_W, 1 / SKIN_H) }), "tireOuter"), mid);
+  at(part(tire.tread, material(kit, RUBBER, { uKind: 2, uTread: new THREE.Vector4(68, tire.treadHalf, 7, 1) }), "tireTread"), mid);
+  if (kit.slim?.tireInner !== null) at(part(tire.inner, material(kit, RUBBER), "tireInner"), mid);
   const disc = discMesh(s.discRadius);
-  at(part(disc.iron, material(u, IRON), "iron"), s.spacer * 0);
-  at(part(disc.swept, material(u, SWEPT, { uKind: 4 }), "swept"), 0);
-  at(part(caliper(s.discRadius, s.caliperDeg), material(u, CAST), "caliper"), 0);
+  at(part(disc.iron, material(kit, IRON), "iron"), s.spacer * 0);
+  at(part(disc.swept, material(kit, SWEPT, { uKind: 4 }), "swept"), 0);
+  at(part(caliper(s.discRadius, s.caliperDeg), material(kit, CAST), "caliper"), 0);
   return g;
 }
 

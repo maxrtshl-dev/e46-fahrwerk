@@ -116,7 +116,7 @@ export const lightUniforms = (): LightUniforms => ({
   uArch: { value: new THREE.Vector4(0, 0, 0, 0) },
 });
 
-const halton = (i: number, b: number) => {
+export const halton = (i: number, b: number) => {
   let f = 1;
   let r = 0;
   for (let k = i; k > 0; k = Math.floor(k / b)) {

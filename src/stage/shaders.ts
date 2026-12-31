@@ -1,6 +1,8 @@
 // Ein Material für alles am Rad. Das Licht kommt aus gerichteten Proben mit Schattenkarten,
 // die über viele Bilder gemittelt werden – so entstehen weiche Schatten und Verdeckung aus
 // echter Geometrie statt aus einem Trick.
+// Mit BAKED liegt das Licht schon je Netzpunkt vor (drehbare Bühne, siehe car/bake.ts);
+// das Material selbst ist in beiden Fällen dasselbe.
 
 export const VERT = /* glsl */ `
 in vec3 position;
@@ -15,7 +17,24 @@ out vec3 vNormal;
 out vec3 vObj;
 out vec2 vUv;
 out vec3 vTan;
+#ifdef BAKED
+uniform sampler2D uBake0; uniform sampler2D uBake1; uniform sampler2D uBake2; uniform int uBakeAt;
+out vec4 vE; out vec4 vD; out vec3 vG;
+#endif
+#ifdef NEAR
+in float near;
+out float vNear;
+#endif
 void main() {
+#ifdef BAKED
+  int id = gl_VertexID + uBakeAt;
+  int bw = textureSize(uBake0, 0).x;
+  ivec2 at = ivec2(id % bw, id / bw);
+  vE = texelFetch(uBake0, at, 0); vD = texelFetch(uBake1, at, 0); vG = texelFetch(uBake2, at, 0).xyz;
+#endif
+#ifdef NEAR
+  vNear = near;
+#endif
   vec4 w = modelMatrix * vec4(position, 1.0);
   vWorld = w.xyz;
   vNormal = uTurn * normal;
@@ -36,9 +55,17 @@ in vec3 vNormal;
 in vec3 vObj;
 in vec2 vUv;
 in vec3 vTan;
+#ifdef BAKED
+in vec4 vE; in vec4 vD; in vec3 vG;
+layout(location = 0) out vec4 oCol;
+#else
 layout(location = 0) out vec4 oLit;
 layout(location = 1) out vec4 oCoat;
 layout(location = 2) out vec4 oInfo;
+#endif
+#ifdef NEAR
+in float vNear;
+#endif
 
 uniform vec3 uEye;
 uniform vec3 uLightDir[LIGHTS];
@@ -90,6 +117,10 @@ float groundShade(vec3 p, vec3 l, float soft) {
 }
 
 vec3 envAt(vec3 d, float rough) { return textureLod(uEnv, vec3(d.x, d.z, -d.y), uEnvLod * rough * (2.0 - rough)).rgb; }
+
+#ifdef BAKED
+SURROUND
+#endif
 
 void main() {
   vec3 N = normalize(vNormal);
@@ -161,8 +192,17 @@ void main() {
     vec3 tex = texture(uPhoto, vObj.xy * k + 0.5).rgb;
     base = mix(uBase, tex, uPhotoMap.w);
   }
+  if (uKind == 7) {
+    // Leuchtenglas: feine Rippen hinter der glatten Deckscheibe
+    float f = 1.0 / (1.0 + 0.5 * fwidth(vObj.z) + 0.5 * fwidth(vObj.y));
+    N = normalize(N + vec3(0.0, 0.16 * sin(vObj.y * 0.9), 0.3 * sin(vObj.z * 0.72)) * f);
+  }
   if (uFlake > 0.0) {
+#ifdef NEAR
+    vec2 c = floor(vec2(vObj.x + vObj.y * 0.37, vObj.z + vObj.y * 0.61) * 2.2);
+#else
     vec2 c = floor(vObj.xy * 3.0);
+#endif
     vec3 j = vec3(hash(c), hash(c + 17.0), hash(c + 31.0)) - 0.5;
     float fade = 1.0 / (1.0 + 3.0 * fwidth(vObj.x) + 3.0 * fwidth(vObj.y));
     N = normalize(N + j * uFlake * fade);
@@ -174,6 +214,22 @@ void main() {
   vec3 dif = base * (1.0 - metal) / PI;
   vec3 R = reflect(-V, geo);
   vec3 lit = vec3(0.0);
+#ifdef BAKED
+  float near = 1.0;
+#ifdef NEAR
+  near = vNear;
+#endif
+  // Licht am Punkt; Abweichung der Normalen (Schrift, Rippen, Profil) über den mittleren Lichtvektor
+  float open = clamp(vE.a / max(vD.a, 1e-4), 0.0, 1.0);
+  float l0 = max(dot(vE.rgb, vec3(0.333)), 1e-4);
+  vec3 E = vE.rgb * clamp(1.0 + dot(vD.xyz, N - geo) / l0, 0.2, 2.2);
+  lit = dif * E * cavity * near;
+  // Spiegelung nur, soweit die Richtung frei ist: offener Kegel um die mittlere freie Richtung
+  float ca = sqrt(clamp(1.0 - open, 0.0, 1.0));
+  float cw = 0.16 + 0.5 * rough;
+  float so = mix(smoothstep(ca - cw, ca + cw, dot(R, normalize(vG + geo * 1e-3))), 1.0, smoothstep(0.62, 0.94, open));
+  so *= smoothstep(0.0, 0.6, near);
+#else
   float lobe = mix(14.0, 2.0, rough);
   float seen = 0.0;
   float want = 0.0;
@@ -190,15 +246,28 @@ void main() {
     if (nl <= 0.0 || dot(geo, L) <= 0.0) continue;
     lit += dif * uLightPow[i] * (nl * s * cavity);
   }
+#endif
   // Glanz des Grundlacks aus der gefilterten Umgebung (Split-Sum nach Karis/Lazarov)
   vec4 k0 = rough * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
   float a004 = min(k0.x * k0.x, exp2(-9.28 * nv)) * k0.x + k0.y;
   vec2 ab = vec2(-1.04, 1.04) * a004 + k0.zw;
   vec3 Rn = reflect(-V, N);
   Rn = normalize(mix(Rn, N, a * a));
+#ifdef BAKED
+  vec3 gloss = envAt(Rn, rough) * (f0 * ab.x + ab.y) * floorShade(vWorld, Rn, 0.04 + 0.55 * rough, rough) * cavity;
+#else
   vec3 gloss = envAt(Rn, rough) * (f0 * ab.x + ab.y) * groundShade(vWorld, Rn, 0.04 + 0.55 * rough) * cavity;
+#endif
   // Klarlack: scharfe Spiegelung, die Verdeckung kommt aus den Lichtproben dazu
   float fc = (0.04 + 0.96 * pow(1.0 - max(dot(geo, V), 0.0), 5.0)) * coat;
+#ifdef BAKED
+  float cr = max(uCoatRough, 0.0025 * length(fwidth(geo)) * 90.0);
+  vec3 mirror = surround(vWorld, R, cr) * fc + gloss * (1.0 - fc);
+  lit *= 1.0 - fc;
+  // Was die Spiegelung verdeckt, ist selbst beleuchtet: ein Rest bleibt
+  float m = max(so, ((so * 0.92 - 1.62) * so + 1.7) * so);
+  oCol = vec4(lit + mirror * mix(0.06, 1.0, m), 1.0);
+#else
   vec3 mirror = envAt(R, uCoatRough) * fc * groundShade(vWorld, R, 0.05) + gloss * (1.0 - fc);
   lit *= 1.0 - fc;
 
@@ -212,6 +281,7 @@ void main() {
   oLit = vec4(lit, 1.0);
   oCoat = vec4(mirror, 1.0);
   oInfo = vec4(seen, want, front, 1.0);
+#endif
 }`;
 
 export const DEPTH_VERT = /* glsl */ `

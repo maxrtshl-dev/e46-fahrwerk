@@ -354,6 +354,17 @@ class Wagen5(Wagen4):
             sg = (fn * M[F].mean(1)).sum(1)
             s.beid('radhaus', 'innen', (V, M, np.where((sg < 0)[:, None], F[:, ::-1], F)))
 
+    def radlauf(s):
+        """Radlaufkanten rechts als Linienzug, für Maße und Hervorhebung in der App"""
+        L = {}
+        for k, b in (('front', s.se.bv), ('rear', s.se.bh)):
+            a = np.linspace(b.a0, b.a1, 73)
+            x = b.cx + b.r(a) * np.cos(np.radians(a))
+            z = b.cz + b.r(a) * np.sin(np.radians(a))
+            y = ort(ux(x), b.h(a), 0)[:, 1]
+            L[k] = dict(mitte=[b.cx, b.cz], kante=np.c_[x, y, z].round(1).tolist())
+        return L
+
     def rumpf(s):
         """dunkler Koerper im Inneren, damit durch Fugen nichts durchscheint, und Unterboden"""
         K = s.teil('innen', 'rumpf')
@@ -509,6 +520,6 @@ if __name__ == '__main__':
     ):
         getattr(w, k)()
         print(k, round(time.time() - t, 1), end=' ', flush=True)
-    schreibe(w.T, (sys.argv + [S + '/roh.bin'])[1])
+    schreibe(w.T, (sys.argv + [S + '/roh.bin'])[1], dict(radlauf=w.radlauf()))
     for k, n in sorted(((sum(len(f) for f in v.F), k) for k, v in w.T.items()), reverse=True)[:14]:
         print(k, n)

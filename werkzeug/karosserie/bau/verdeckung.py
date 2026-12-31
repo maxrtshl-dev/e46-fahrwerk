@@ -1,7 +1,8 @@
 """Nahverdeckung je Punkt: wie viel Himmel sieht der Punkt, wenn nur Bauteile im Umkreis zählen?
 
 Große Schatten rechnet die App zur Laufzeit. Fugen, Lampeninneres und Gitter sind dafür zu klein,
-deshalb steht ihr Anteil fest in der Datei.
+deshalb steht ihr Anteil fest in der Datei (1. Zusatzwert). Der 2. Zusatzwert ist das ungefähre
+Gesamtlicht mit Rädern und Boden; er steuert nur, wo der Vereinfacher Punkte behalten muss.
 """
 import json
 import sys
@@ -28,8 +29,21 @@ def richtungen(n):
     return np.c_[r * np.cos(a), r * np.sin(a), np.sqrt(1 - r * r)]
 
 
+def raeder(P, F):
+    """Vier Walzen anstelle der Räder: ihr Schatten im Radhaus und am Boden zählt mit"""
+    for x, z, b, y in ((0, 304, 225, 737), (-2725, 301, 245, 742)):
+        for s in (-1, 1):
+            w = trimesh.creation.cylinder(radius=316, height=b, sections=48)
+            w.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [1, 0, 0]))
+            w.apply_translation([x, s * y, z])
+            F = np.vstack([F, w.faces + len(P)])
+            P = np.vstack([P, w.vertices])
+    return P, F
+
+
 def main(pfad):
     kopf, daten, vorn = lies(pfad)
+    kopf = kopf["teile"]
     P, N, F, o = [], [], [], 0
     for k in kopf:
         p = np.frombuffer(daten, "<f4", k["n"] * 3, k["ab"]).reshape(-1, 3)
@@ -43,11 +57,13 @@ def main(pfad):
     N = np.vstack(N).astype(float)
     N /= np.linalg.norm(N, axis=1, keepdims=True) + 1e-12
     netz = RayMeshIntersector(trimesh.Trimesh(P, np.vstack(F), process=False))
+    ganz = RayMeshIntersector(trimesh.Trimesh(*raeder(P, np.vstack(F)), process=False))
     h = np.where(np.abs(N[:, :1]) > 0.8, [[0.0, 1, 0]], [[1.0, 0, 0]])
     T = np.cross(N, h)
     T /= np.linalg.norm(T, axis=1, keepdims=True)
     B = np.cross(N, T)
     offen = np.zeros(len(P))
+    licht = np.zeros(len(P))
     start = P + N * 0.35
     rng = np.random.default_rng(1)
     dreh = rng.uniform(0, 2 * np.pi, len(P))
@@ -57,11 +73,16 @@ def main(pfad):
         D = T * x[:, None] + B * y[:, None] + N * d[2]
         t = netz._scene.run(start.astype(np.float32), D.astype(np.float32), query="DISTANCE")
         offen += np.clip(t / REICHWEITE, 0, 1) ** 0.75
+        t = ganz._scene.run((start + N * 1.5).astype(np.float32), D.astype(np.float32), query="DISTANCE")
+        frei = t > 5000
+        licht += frei * np.where(D[:, 2] > 0, 0.55 + 0.45 * D[:, 2], 0.3)
     offen /= STRAHLEN
+    licht /= STRAHLEN
     o = 0
     for k in kopf:
         uv = np.zeros((k["n"], 2), "<f4")
         uv[:, 0] = offen[o : o + k["n"]]
+        uv[:, 1] = licht[o : o + k["n"]]
         a = k["ab"] + k["n"] * 24
         daten[a : a + k["n"] * 8] = uv.tobytes()
         o += k["n"]

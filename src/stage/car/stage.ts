@@ -1,0 +1,559 @@
+// Drehbare Bühne: der ganze Wagen aus dem vermessenen Modell, mit gerechneten Rädern.
+import * as THREE from "three";
+import { envTexture } from "../env";
+import { paint, type Paint } from "../finishes";
+import { outward, wheelMatrix } from "../photoCamera";
+import { VERT } from "../shaders";
+import { halton, lightUniforms } from "../shot";
+import type { StageState, StageWheel } from "../photoStage";
+import { buildWheel, disposeWheel, material, spinRim, turning, type PartKit } from "../wheelModel";
+import type { Axle, BodyModel } from "./body";
+import { bindStore, LAYER, LightRig, LightStore, storeUniforms } from "./light";
+import { FLOOR_ALBEDO, roomEnv } from "./room";
+import { BACK_FRAG, BACK_VERT, CAR_FRAG, GLASS_FRAG, OUT_FRAG, OUT_VERT } from "./shaders";
+
+export type Side = "right" | "left";
+export const AXLES: Axle[] = ["front", "rear"];
+export const SIDES: Side[] = ["right", "left"];
+const sign = (s: Side): -1 | 1 => (s === "right" ? -1 : 1);
+
+/** Seitliche Lage der Radlaufkante ab Radanlagefläche, mm. */
+export interface CarStageState extends StageState {
+  fenderFront: number;
+  fenderRear: number;
+}
+
+export interface OrbitView {
+  /** Azimut in Grad: 0 = von vorn, −90 = rechte Seite, 180 = von hinten. */
+  az: number;
+  el: number;
+  distance: number;
+  target: [number, number, number];
+  /** Bildwinkel senkrecht, Grad. */
+  fov: number;
+  /** Verschiebung der Bildmitte in Bruchteilen der Bildgröße (Platz für Bedienflächen). */
+  shift: [number, number];
+}
+
+const LACK = paint([0.52, 0.528, 0.54], 0.82, 0.42, 1, 0.035, 0.02);
+const P = (r: number, g: number, b: number, metal: number, rough: number, coat = 0, flake = 0, cr = 0.05): Paint => paint([r, g, b], metal, rough, coat, flake, cr);
+/** Oberflächen der Karosserieteile. */
+const SURFACE: Record<string, { paint: Paint; kind?: number }> = {
+  lack: { paint: LACK },
+  schwarz: { paint: P(0.014, 0.014, 0.015, 0, 0.5) },
+  schwarzglas: { paint: P(0.006, 0.006, 0.007, 0, 0.3, 1, 0, 0.02) },
+  gummi: { paint: P(0.013, 0.013, 0.014, 0, 0.72) },
+  gitter: { paint: P(0.012, 0.012, 0.013, 0, 0.55) },
+  chrom: { paint: P(0.78, 0.785, 0.79, 1, 0.09) },
+  silber: { paint: P(0.42, 0.425, 0.43, 0.9, 0.34) },
+  gehaeuse: { paint: P(0.05, 0.052, 0.055, 0.3, 0.4) },
+  reflektor: { paint: P(0.82, 0.83, 0.84, 1, 0.16) },
+  spiegelglas: { paint: P(0.72, 0.75, 0.77, 1, 0.03) },
+  weiss: { paint: P(0.62, 0.62, 0.6, 0, 0.45, 0.3) },
+  rueckrot: { paint: P(0.3, 0.008, 0.012, 0.15, 0.32, 1, 0, 0.02), kind: 7 },
+  rueckklar: { paint: P(0.56, 0.55, 0.55, 0.5, 0.26, 1, 0, 0.02), kind: 7 },
+  innen: { paint: P(0.02, 0.02, 0.021, 0, 0.75) },
+  leder: { paint: P(0.02, 0.0198, 0.0195, 0, 0.5) },
+  himmel: { paint: P(0.2, 0.195, 0.185, 0, 0.9) },
+  unten: { paint: P(0.012, 0.012, 0.012, 0, 0.9) },
+  radhaus: { paint: P(0.011, 0.011, 0.012, 0, 0.88) },
+};
+/** Durchsichtige Teile: Tönung (linear), Deckung bei senkrechtem Blick, Glanz. */
+const GLASS: Record<string, [number, number, number, number, number]> = {
+  glas: [0.006, 0.0075, 0.007, 0.5, 1],
+  linse: [0.02, 0.021, 0.022, 0.25, 1],
+  klar: [0.02, 0.0205, 0.021, 0.06, 1],
+};
+
+interface WheelUnit {
+  axle: Axle;
+  side: Side;
+  group: THREE.Group;
+}
+/** Vier Räder mit ihrem Platz im Lichtspeicher. */
+interface WheelSet {
+  key: string;
+  units: WheelUnit[];
+  from: number;
+  count: number;
+}
+
+export interface CarStageOptions {
+  /** Schritte des Lichtlaufs (je vier Lichter). */
+  steps?: number;
+  /** Kantenlänge einer Schattenkarte. */
+  shadow?: number;
+  floor?: number;
+  samples?: number;
+  /** Feinheit der Räder, 1 = wie in der Fotobühne. */
+  detail?: number;
+  /** Ab so vielen Schritten wird ein neuer Stand gezeigt. */
+  showAfter?: number;
+  /** Bilder für die Kantenglättung im Stand. */
+  still?: number;
+}
+
+/** Radteile für die Bühne ausdünnen; das Innere des Reifens sieht hier niemand. */
+const SLIM: PartKit["slim"] = {
+  face: { error: 0.2, normal: 0.035, wave: 60 },
+  barrel: { error: 0.25, normal: 0.05, wave: 90 },
+  lip: { error: 0.15, normal: 0.035, wave: 90 },
+  back: { error: 0.4, normal: 0.08, wave: 120 },
+  bolts: { error: 0.2, normal: 0.12, wave: 40 },
+  tireOuter: { error: 0.3, normal: 0.04, wave: 90, uv: [0.004, 0.4] },
+  tireTread: { error: 0.3, normal: 0.05, wave: 90, uv: [0.004, 0.4] },
+  tireInner: null,
+};
+
+const wheelKey = (w: StageWheel) => JSON.stringify([w, null]);
+
+export class CarStage {
+  private readonly scene = new THREE.Scene();
+  private readonly body = new THREE.Group();
+  private readonly cam = new THREE.PerspectiveCamera(28, 1, 200, 40000);
+  private readonly store = storeUniforms();
+  private readonly shared;
+  private readonly rig: LightRig;
+  private readonly kit: PartKit;
+  private readonly env: THREE.WebGLRenderTarget;
+  private shown: LightStore | null = null;
+  private work: LightStore | null = null;
+  private wheels: WheelSet | null = null;
+  private next: WheelSet | null = null;
+  private state: CarStageState | null = null;
+  private relight = false;
+  private cap: THREE.Texture | null = null;
+  private hdr: THREE.WebGLRenderTarget;
+  private acc: THREE.WebGLRenderTarget;
+  private stillN = 0;
+  private drawn = false;
+  private readonly back: THREE.Mesh<THREE.BufferGeometry, THREE.RawShaderMaterial>;
+  private readonly out: { scene: THREE.Scene; mat: THREE.RawShaderMaterial };
+  private readonly mix: { scene: THREE.Scene; mat: THREE.RawShaderMaterial };
+  private readonly quadCam = new THREE.Camera();
+  private readonly projection = new THREE.Matrix4();
+  private readonly o: Required<CarStageOptions>;
+  private view: OrbitView = { az: -40, el: 10, distance: 7000, target: [-1362, 0, 520], fov: 26, shift: [0, 0] };
+  /** Etwas hat sich geändert, das ein neues Bild braucht. */
+  dirty = true;
+
+  constructor(
+    private gl: THREE.WebGLRenderer,
+    readonly model: BodyModel,
+    o: CarStageOptions = {},
+  ) {
+    this.o = { steps: 40, shadow: 1024, floor: 896, samples: 4, detail: 0.55, showAfter: 8, still: 16, ...o };
+    const pm = new THREE.PMREMGenerator(gl);
+    const open = this.openFloor();
+    // Spiegelung rauer Flächen: Raum oben, freier Boden unten
+    const tex = envTexture((x, y, z) => (z > 0 ? roomEnv(x, y, z) : (open.map((v) => (v * FLOOR_ALBEDO) / Math.PI) as [number, number, number])));
+    this.env = pm.fromEquirectangular(tex);
+    tex.dispose();
+    pm.dispose();
+    const base = lightUniforms();
+    base.uEnv.value = this.env.texture;
+    this.shared = { ...base, ...this.store };
+    this.kit = { uniforms: this.shared, fragment: CAR_FRAG, defines: { BAKED: 1 }, slim: SLIM };
+    this.rig = new LightRig(gl, this.o.steps, this.o.shadow);
+    this.scene.add(this.body);
+    this.body.matrixAutoUpdate = false;
+    this.makeBody();
+
+    const quad = new THREE.PlaneGeometry(2, 2);
+    this.back = new THREE.Mesh(
+      quad,
+      new THREE.RawShaderMaterial({
+        glslVersion: THREE.GLSL3,
+        vertexShader: BACK_VERT,
+        fragmentShader: BACK_FRAG,
+        uniforms: { ...this.shared, uUnproject: { value: new THREE.Matrix4() }, uBackLow: { value: new THREE.Vector3(0.4, 0.41, 0.425) }, uBackHigh: { value: new THREE.Vector3(0.74, 0.755, 0.78) }, uFloorTone: { value: 0.37 } },
+        depthTest: false,
+        depthWrite: false,
+      }),
+    );
+    this.back.frustumCulled = false;
+    this.back.renderOrder = -10;
+    this.scene.add(this.back);
+
+    const full = (fragmentShader: string, uniforms: Record<string, THREE.IUniform>, extra: Partial<THREE.ShaderMaterialParameters> = {}) => {
+      const mat = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: OUT_VERT, fragmentShader, uniforms, depthTest: false, depthWrite: false, blending: THREE.NoBlending, ...extra });
+      const m = new THREE.Mesh(quad, mat);
+      m.frustumCulled = false;
+      const scene = new THREE.Scene();
+      scene.add(m);
+      return { scene, mat };
+    };
+    this.out = full(OUT_FRAG, { uCol: { value: null }, uExposure: { value: 1.0 }, uPixel: { value: new THREE.Vector2() } });
+    this.mix = full(`precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D uCol; void main() { o = vec4(texture(uCol, vUv).rgb, 1.0); }`, { uCol: { value: null } }, {
+      blending: THREE.CustomBlending,
+      blendSrc: THREE.ConstantAlphaFactor,
+      blendDst: THREE.OneMinusConstantAlphaFactor,
+    });
+    const rt = { type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false } as const;
+    this.hdr = new THREE.WebGLRenderTarget(4, 4, { ...rt, samples: this.o.samples, depthBuffer: true });
+    this.acc = new THREE.WebGLRenderTarget(4, 4, { ...rt, depthBuffer: false });
+  }
+
+  private openFloor(): [number, number, number] {
+    // Beleuchtung des freien Bodens: Integral der Lichtdecke
+    const e: [number, number, number] = [0, 0, 0];
+    const n = 4000;
+    for (let i = 0; i < n; i++) {
+      const z = (i + 0.5) / n;
+      const a = i * Math.PI * (3 - Math.sqrt(5));
+      const q = Math.sqrt(1 - z * z);
+      const c = roomEnv(q * Math.cos(a), q * Math.sin(a), z);
+      for (let k = 0; k < 3; k++) e[k]! += (c[k]! * z * 2 * Math.PI) / n;
+    }
+    return e;
+  }
+
+  private geometry(ab: number, n: number): THREE.BufferGeometry {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", this.model.position);
+    g.setAttribute("normal", this.model.normal);
+    g.setAttribute("near", this.model.near);
+    g.setIndex(this.model.index);
+    g.setDrawRange(ab, n);
+    return g;
+  }
+
+  private makeBody() {
+    const kit: PartKit = { ...this.kit, defines: { BAKED: 1, NEAR: 1 } };
+    let opaque = 0;
+    for (const g of this.model.groups) {
+      const glass = GLASS[g.stoff];
+      let mat: THREE.RawShaderMaterial;
+      if (glass) {
+        mat = new THREE.RawShaderMaterial({
+          glslVersion: THREE.GLSL3,
+          vertexShader: VERT,
+          fragmentShader: GLASS_FRAG,
+          defines: { BAKED: 1, NEAR: 1 },
+          uniforms: { ...this.shared, uTurn: { value: new THREE.Matrix3() }, uBakeAt: { value: 0 }, uGlass: { value: new THREE.Vector4(...(glass.slice(0, 4) as [number, number, number, number])) }, uGloss: { value: glass[4] } },
+          transparent: true,
+          depthWrite: false,
+          blending: THREE.CustomBlending,
+          blendSrc: THREE.OneFactor,
+          blendDst: THREE.OneMinusSrcAlphaFactor,
+        });
+      } else {
+        const s = SURFACE[g.stoff] ?? SURFACE.schwarz!;
+        mat = material(kit, s.paint, { uKind: s.kind ?? 0 });
+        mat.side = g.stoff === "gitter" ? THREE.DoubleSide : THREE.FrontSide;
+        opaque = Math.max(opaque, g.ab + g.n);
+      }
+      const m = turning(new THREE.Mesh(this.geometry(g.ab, g.n), mat), mat);
+      m.name = g.stoff;
+      if (glass) m.renderOrder = 10;
+      this.body.add(m);
+    }
+    // Schattenwerfer: alles Undurchsichtige in einem Zug
+    const cast = new THREE.Mesh(this.geometry(0, opaque), new THREE.MeshBasicMaterial());
+    cast.layers.set(LAYER.cast);
+    cast.frustumCulled = false;
+    this.body.add(cast);
+    const pg = new THREE.BufferGeometry();
+    pg.setAttribute("position", this.model.position);
+    pg.setAttribute("normal", this.model.normal);
+    const pm = this.rig.pointMaterial(0);
+    const pts = turning(new THREE.Points(pg, pm), pm);
+    pts.layers.set(LAYER.bake);
+    this.body.add(pts);
+  }
+
+  setCap(t: THREE.Texture | null) {
+    this.cap = t;
+    if (this.state) {
+      const s = this.state;
+      this.state = null;
+      if (this.wheels) this.wheels.key = "";
+      this.setState(s);
+    }
+  }
+
+  /** quick: nur Lage übernehmen (während des Ziehens), Räder und Licht bleiben vorerst. */
+  setState(s: CarStageState, quick = false) {
+    this.state = s;
+    this.place();
+    this.dirty = true;
+    if (quick) return;
+    const key = wheelKey(s.front) + wheelKey(s.rear);
+    if (this.wheels?.key !== key && this.next?.key !== key) {
+      this.drop(this.next);
+      this.next = this.makeWheels(s, key);
+      this.place();
+    } else if (this.wheels?.key === key && this.next) {
+      this.drop(this.next);
+      this.next = null;
+    }
+    this.relight = true;
+  }
+
+  private drop(w: WheelSet | null) {
+    if (!w) return;
+    for (const u of w.units) {
+      this.scene.remove(u.group);
+      u.group.traverse((o) => {
+        if (o instanceof THREE.Points) (o.material as THREE.Material).dispose();
+      });
+      disposeWheel(u.group);
+    }
+  }
+
+  private makeWheels(s: CarStageState, key: string): WheelSet {
+    const from = this.model.count;
+    let at = from;
+    const units: WheelUnit[] = [];
+    for (const axle of AXLES)
+      for (const side of SIDES) {
+        const g = buildWheel({ ...s[axle], detail: this.o.detail }, this.shared, this.cap, this.kit);
+        g.matrixAutoUpdate = false;
+        spinRim(g, axle === "front" ? 0.18 : -0.34);
+        const parts: THREE.Mesh[] = [];
+        g.traverse((o) => {
+          if (o instanceof THREE.Mesh) parts.push(o);
+        });
+        for (const m of parts) {
+          (m.material as THREE.RawShaderMaterial).uniforms.uBakeAt!.value = at;
+          const pg = new THREE.BufferGeometry();
+          pg.setAttribute("position", (m.geometry as THREE.BufferGeometry).getAttribute("position"));
+          pg.setAttribute("normal", (m.geometry as THREE.BufferGeometry).getAttribute("normal"));
+          const pm = this.rig.pointMaterial(at);
+          const pts = turning(new THREE.Points(pg, pm), pm);
+          m.add(pts);
+          at += pg.getAttribute("position").count;
+        }
+        this.scene.add(g);
+        units.push({ axle, side, group: g });
+      }
+    const set: WheelSet = { key, units, from, count: at - from };
+    this.role(set, false, true);
+    return set;
+  }
+
+  /** Wer ist sichtbar, wer wirft Schatten und bekommt Licht gerechnet? */
+  private role(w: WheelSet, view: boolean, light: boolean) {
+    for (const u of w.units)
+      u.group.traverse((o) => {
+        if (o instanceof THREE.Points) o.layers.mask = light ? 1 << LAYER.bake : 0;
+        else if (o instanceof THREE.Mesh) o.layers.mask = (view ? 1 << LAYER.view : 0) | (light ? 1 << LAYER.cast : 0);
+      });
+  }
+
+  /** Höhe der Radlaufkante über der Radmitte im Modell und ihre seitliche Lage. */
+  private archTop(axle: Axle): { y: number; z: number } {
+    const a = this.model.arch[axle];
+    let best = a.kante[0]!;
+    for (const p of a.kante) if (Math.abs(p[0] - a.mitte[0]) < Math.abs(best[0] - a.mitte[0]) && p[2] > a.mitte[1]) best = p;
+    return { y: best[1], z: best[2] };
+  }
+
+  /** Karosserie auf Höhe stellen, Räder an die Nabe. */
+  private place() {
+    const s = this.state;
+    if (!s) return;
+    const [f, r] = [this.archTop("front"), this.archTop("rear")];
+    const df = s.front.staticRadius + s.heightFront - f.z;
+    const dr = s.rear.staticRadius + s.heightRear - r.z;
+    const base = this.model.arch.front.mitte[0] - this.model.arch.rear.mitte[0];
+    const pivot = 304;
+    this.body.matrix
+      .makeTranslation(0, 0, pivot + df)
+      .multiply(new THREE.Matrix4().makeRotationY(Math.asin((dr - df) / base)))
+      .multiply(new THREE.Matrix4().makeTranslation(0, 0, -pivot));
+    for (const w of [this.wheels, this.next])
+      for (const u of w?.units ?? []) {
+        const wheel = s[u.axle];
+        const hub = this.hub(u.axle, u.side);
+        u.group.matrix.copy(wheelMatrix(hub, outward(sign(u.side), wheel.camberDeg, 0)));
+        u.group.matrixWorldNeedsUpdate = true;
+      }
+    this.body.matrixWorldNeedsUpdate = true;
+  }
+
+  /** Mitte der Radanlagefläche. */
+  private hub(axle: Axle, side: Side): THREE.Vector3 {
+    const s = this.state!;
+    const edge = Math.abs(this.archTop(axle).y);
+    const lateral = axle === "front" ? s.fenderFront : s.fenderRear;
+    return new THREE.Vector3(this.model.arch[axle].mitte[0], sign(side) * (edge - lateral), s[axle].staticRadius);
+  }
+
+  /** Radmitte in der Ebene des Felgenhorns außen. */
+  wheelCenter(axle: Axle, side: Side): THREE.Vector3 {
+    const s = this.state!;
+    const w = s[axle];
+    const out = (w.tire.rimJ * 25.4) / 2 + 12.5 - w.et + w.spacer;
+    return this.hub(axle, side).addScaledVector(outward(sign(side), w.camberDeg, 0), out);
+  }
+
+  /** Radlaufkante an der Stelle a (Grad, 90 = oben) in der Welt. */
+  archPoint(axle: Axle, side: Side, deg = 90): THREE.Vector3 {
+    const a = this.model.arch[axle];
+    let best = a.kante[0]!;
+    let gap = 1e9;
+    for (const p of a.kante) {
+      const d = Math.abs(((Math.atan2(p[2] - a.mitte[1], p[0] - a.mitte[0]) * 180) / Math.PI - deg + 540) % 360 - 180);
+      if (d < gap) [gap, best] = [d, p];
+    }
+    return new THREE.Vector3(best[0], side === "right" ? best[1] : -best[1], best[2]).applyMatrix4(this.body.matrix);
+  }
+
+  setSize(w: number, h: number) {
+    if (this.hdr.width === w && this.hdr.height === h) return;
+    this.hdr.setSize(w, h);
+    this.acc.setSize(w, h);
+    this.dirty = true;
+  }
+  get width() {
+    return this.hdr.width;
+  }
+  get height() {
+    return this.hdr.height;
+  }
+
+  setView(v: OrbitView) {
+    this.view = v;
+    this.dirty = true;
+  }
+
+  private aim(jx = 0, jy = 0) {
+    const v = this.view;
+    const c = this.cam;
+    const [a, e] = [(v.az * Math.PI) / 180, (v.el * Math.PI) / 180];
+    const t = new THREE.Vector3(...v.target);
+    c.up.set(0, 0, 1);
+    c.position.set(t.x + v.distance * Math.cos(e) * Math.cos(a), t.y + v.distance * Math.cos(e) * Math.sin(a), Math.max(40, t.z + v.distance * Math.sin(e)));
+    c.lookAt(t);
+    c.fov = v.fov;
+    c.aspect = this.width / this.height;
+    c.near = Math.max(30, v.distance * 0.04);
+    c.far = 30000;
+    c.updateProjectionMatrix();
+    c.updateMatrixWorld(true);
+    this.projection.makeTranslation(2 * v.shift[0] + (2 * jx) / this.width, 2 * v.shift[1] + (2 * jy) / this.height, 0).multiply(c.projectionMatrix);
+    c.projectionMatrix.copy(this.projection);
+    c.projectionMatrixInverse.copy(this.projection).invert();
+    c.layers.set(LAYER.view);
+    this.shared.uEye.value.copy(c.position);
+    (this.back.material.uniforms.uUnproject!.value as THREE.Matrix4).copy(c.matrixWorld).multiply(c.projectionMatrixInverse);
+  }
+
+  /** Bildpunkt (0…1, y nach unten) und Entfernung; hinter der Kamera negativ. */
+  project(p: THREE.Vector3): [number, number, number] {
+    this.aim();
+    const q = p.clone().applyMatrix4(this.cam.matrixWorldInverse);
+    const depth = -q.z;
+    q.applyMatrix4(this.cam.projectionMatrix);
+    return [q.x * 0.5 + 0.5, 0.5 - q.y * 0.5, depth];
+  }
+  get eye(): THREE.Vector3 {
+    this.aim();
+    return this.cam.position;
+  }
+
+  private startLight() {
+    this.relight = false;
+    const set = this.next ?? this.wheels;
+    if (!set) return;
+    const need = set.from + set.count;
+    // Der gezeigte Speicher bleibt unangetastet, bis der neue weit genug ist
+    let store = this.work && this.work !== this.shown ? this.work : null;
+    if (store && store.capacity < need) {
+      store.dispose();
+      store = null;
+    }
+    store ??= this.spare && this.spare.capacity >= need ? this.spare : new LightStore(need, this.o.floor);
+    if (store === this.spare) this.spare = null;
+    store.step = 0;
+    this.work = store;
+    if (this.next && this.wheels) this.role(this.wheels, true, false);
+    if (this.next) this.role(this.next, false, true);
+    else if (this.wheels) this.role(this.wheels, true, true);
+  }
+  private spare: LightStore | null = null;
+
+  private showWork() {
+    if (!this.work || this.shown === this.work) return;
+    this.spare?.dispose();
+    this.spare = this.shown;
+    this.shown = this.work;
+    if (this.next) {
+      this.drop(this.wheels);
+      this.wheels = this.next;
+      this.next = null;
+      this.role(this.wheels, true, true);
+    }
+  }
+
+  get visible() {
+    return this.shown !== null;
+  }
+  /** Fertig gerechnet und geglättet. */
+  get settled() {
+    return !!this.work && this.work.step >= this.o.steps && !this.relight && this.stillN >= this.o.still;
+  }
+
+  /**
+   * Ein Bild. moving: die Ansicht dreht sich gerade – dann zählt Tempo.
+   * Liefert true, solange noch etwas zu verfeinern ist.
+   */
+  frame(moving = false, target: THREE.WebGLRenderTarget | null = null): boolean {
+    if (!this.state) return false;
+    const { gl } = this;
+    if (this.relight) this.startLight();
+    let lit = false;
+    if (this.work && this.work.step < this.o.steps) {
+      this.rig.step(this.scene, this.work);
+      lit = true;
+      if (this.work.step >= Math.min(this.o.showAfter, this.o.steps)) this.showWork();
+      if (this.shown === this.work) this.dirty = true;
+    }
+    if (!this.shown) return true;
+    bindStore(this.store, this.shown);
+    const auto = gl.autoClear;
+    gl.autoClear = false;
+    const first = this.dirty || !this.drawn;
+    if (first) this.stillN = 0;
+    if (first || this.stillN < this.o.still) {
+      const n = this.stillN;
+      this.aim(n ? halton(n, 2) - 0.5 : 0, n ? halton(n, 3) - 0.5 : 0);
+      this.scene.updateMatrixWorld();
+      gl.setRenderTarget(this.hdr);
+      gl.clear(true, true, false);
+      gl.render(this.scene, this.cam);
+      this.mix.mat.uniforms.uCol!.value = this.hdr.texture;
+      this.mix.mat.blendAlpha = 1 / (n + 1);
+      gl.setRenderTarget(this.acc);
+      gl.render(this.mix.scene, this.quadCam);
+      this.stillN = n + 1;
+      this.dirty = false;
+      this.drawn = true;
+    }
+    this.out.mat.uniforms.uCol!.value = this.acc.texture;
+    gl.setRenderTarget(target);
+    gl.render(this.out.scene, this.quadCam);
+    gl.autoClear = auto;
+    return lit || this.relight || (!moving && this.stillN < this.o.still);
+  }
+
+  dispose() {
+    this.drop(this.wheels);
+    this.drop(this.next);
+    for (const s of new Set([this.shown, this.work, this.spare])) s?.dispose();
+    this.rig.dispose();
+    this.hdr.dispose();
+    this.acc.dispose();
+    this.env.dispose();
+    this.body.traverse((o) => {
+      if (o instanceof THREE.Mesh || o instanceof THREE.Points) {
+        (o.geometry as THREE.BufferGeometry).dispose();
+        (o.material as THREE.Material).dispose();
+      }
+    });
+    this.back.material.dispose();
+    this.out.mat.dispose();
+    this.mix.mat.dispose();
+  }
+}
