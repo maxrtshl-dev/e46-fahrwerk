@@ -1,0 +1,216 @@
+# Blechteile der Seite, Rahmen, Dach, Haube, Scheiben
+from felder import *
+import nase as NM
+
+SP = 2.1  # halbe Fugenbreite einschl. Rundung
+
+
+def schritte(a, b, h, fein=()):
+    """Gitterlinien mit feineren Stellen: fein = [(mitte, breite, schritt)]"""
+    x = [a]
+    while x[-1] < b - 1e-6:
+        st = h
+        for m, w, s in fein:
+            d = abs(x[-1] - m) / w
+            st = min(st, s + (h - s) * min(1, max(0, d - 1))) if d < 2 else st
+        x.append(x[-1] + st)
+    x[-1] = b
+    return np.array(x)
+
+
+def naht(P, breite=2 * SP):
+    return lin(P).buffer(breite / 2, cap_style=2, join_style=1)
+
+
+class Wagen:
+    def __init__(s):
+        s.se = baue(False)
+        s.fe = Felder(s.se)
+        s.ra = Rahmen(s.se)
+        s.N = NM.Nase(lade('nase'))
+        s.T = {}
+        s.kurven = {}
+
+    def teil(s, stoff, name):
+        k = (stoff, name)
+        s.T.setdefault(k, Teil(stoff, name))
+        return s.T[k]
+
+    def hf(s, u, z):
+        """Seitenflaeche mit Schattenkante unter der Sicke und Griffmulde"""
+        u, z = np.broadcast_arrays(np.asarray(u, float), np.asarray(z, float))
+        e = s.se.zs(u) - z
+        k = np.where(e <= 0, 0, np.where(e < 4.5, e / 4.5, np.clip(1 - (e - 4.5) / 24, 0, 1) ** 2))
+        a = np.clip((u - 900) / 160, 0, 1)
+        d = 4.2 * k * a * a * (3 - 2 * a)
+        return h_voll(s.se, u, z) - d
+
+    def griffloch(s, G=None):
+        a = np.linspace(0, 2 * np.pi, 49)
+        L = np.c_[ux(-1804.0) + 56 * np.cos(a), 787 + 45 * np.sin(a)]
+        return Polygon(G(L)) if G else L
+
+    def fseite(s, u, z):
+        return ort(u, s.hf(u, z), z)
+
+    def seite(s):
+        fe = s.fe
+        zo = s.se.zo
+        zu = s.se.zu
+        zs = s.se.zs
+        f = s.fseite
+        ug = float(ux(-1804.0))
+        s.u_k = 5104.0
+        U = schritte(740, 5226, 22.0, [(float(ux(20)), 420, 10.0), (float(ux(-2725)), 420, 10.0)])
+        o = np.c_[U, zo(U) - 0.3]
+
+        # Gitter in (u, v): v = z normiert auf Sicke, damit eine Gitterlinie auf der Sicke liegt
+        def z_(u, v):
+            return np.where(v <= 0, zs(u) + v * (zs(u) - zu(u) + 30) / 560.0, zs(u) + v * (zo(u) - zs(u)) / 100.0)
+
+        def v_(u, z):
+            e = z - zs(u)
+            return np.where(e <= 0, e * 560.0 / (zs(u) - zu(u) + 30), e * 100.0 / (zo(u) - zs(u)))
+
+        s.z_, s.v_ = z_, v_
+        g = lambda u, v: f(u, z_(u, v))
+
+        def G(L):
+            L = np.asarray(L, float)
+            return np.c_[L[:, 0], v_(L[:, 0], L[:, 1])]
+
+        s.G = G
+        s.gs = g
+        V = np.unique(
+            np.r_[
+                np.arange(-560, -420, 19.0),
+                np.arange(-420, -60, 11.0),
+                -60,
+                -52,
+                -44,
+                -37,
+                -30,
+                -24,
+                -18,
+                -13,
+                -9.5,
+                -7,
+                -5,
+                -3.5,
+                -1.8,
+                0,
+                1.5,
+                4,
+                8,
+                13,
+                19,
+                26,
+                33,
+                41,
+                50,
+                60,
+                70,
+                80,
+                90,
+                96,
+                100,
+            ]
+        )
+        fug = lambda L, b=2 * SP: naht(G(dichter(np.asarray(L, float), U, V)), b)
+        bv = G(fe.bv)
+        bh = G(fe.bh)
+        ub = 1740
+        # Radlauf vorn unten hinten
+        au = Polygon([(740, -560), (5226, -560), (5226, 100), (740, 100)])
+
+        # Ausschnitte
+        def kreis(b, a0, a1, z0):
+            L = np.asarray(b)
+            return Polygon(np.r_[L, [(L[-1, 0], -700), (L[0, 0], -700)]]).buffer(0)
+
+        rad = unary_union([kreis(bv, 0, 0, 0), kreis(bh, 0, 0, 0)])
+        # vorn: Haube, Scheinwerfer, Stossfaenger
+        H = G(fe.haube)
+        LI = G(fe.licht)
+        FU = G(fe.fug)
+        kopf = Polygon(
+            np.r_[[(700, 140), (700, -600)], [(1066, -600)], FU[::-1], [(FU[0, 0] - 1, FU[0, 1])], LI[::-1][:-1], H[::-1], [(1973, 140)]]
+        ).buffer(0)
+        # Heck: Stossfaenger und Leuchte
+        hf = G(fe.heckfuge)
+        lv = G(fe.lv)
+        lu = G(fe.lu)
+        heck = Polygon(np.r_[[(4280, -700), (4280, hf[-1, 1])], hf[::-1], [(5300, hf[0, 1]), (5300, -700)]]).buffer(0)
+        ll = np.r_[lv, lu[1:]]
+        leuchte = Polygon(np.r_[ll, [(5300, ll[-1, 1]), (5300, ll[0, 1])]]).buffer(0)
+        s.leuchte = ll
+        tv = naht(G(verl(fe.tv, 60, 60)))
+        th = naht(G(verl(fe.th, 60, 60)))
+        unten = Polygon(np.c_[np.r_[700, 5300, 5300, 700], [-700, -700, -540, -540]])
+        zub = lambda u: v_(u, zu(u))
+        K = np.arange(1500, 4000, 40.0)
+        tb = naht(np.c_[K, zub(K)], 2 * SP)
+        tank = Polygon(G(fe.tank))
+        tr_ = tank.buffer(SP).difference(tank.buffer(-SP))
+        sch = Polygon(np.r_[np.c_[K, zub(K)], [(4000, -700), (1500, -700)]])
+        geb = au.difference(
+            unary_union(
+                [
+                    rad,
+                    kopf.buffer(SP),
+                    heck.buffer(SP * 0.9),
+                    leuchte.buffer(SP),
+                    tv,
+                    th,
+                    tb,
+                    tr_,
+                    unten,
+                    sch,
+                    s.griffloch(G),
+                    Polygon([(s.u_k + SP, -800), (5400, -800), (5400, 300), (s.u_k + SP, 300)]),
+                ]
+            )
+        )
+        s.blech = geb
+        T = s.teil('lack', 'seite')
+        blech(T, g, U, V, geb, saum=True, r=1.7, tief=12, um=True)
+        s.U, s.V = U, V
+        return geb
+
+    def dlo(s):
+        """Fensterausschnitt in (t,w) des Rahmens und als Raumkurve"""
+        R = lad('linien8')
+        d = lad('dach3d')['dlo2']
+        L = n_(R[('dlo', 'seite')], 160)
+        X = s.ra
+        # Seitenfoto: Strahl mit dem Band schneiden
+        C, q = ray('seite', L)
+        t = (-650 - C[1]) / q[:, 1]
+        for _ in range(9):
+            P = C + t[:, None] * q
+            tw = X.tw(P[:, [0, 2]])
+            m = ~np.isnan(tw[:, 0])
+            Y = np.where(m, 0, 0.0) - 650
+            Q = X.P(np.nan_to_num(tw[:, 0]), np.nan_to_num(tw[:, 1]))
+            y = np.where(m, Q[:, 1], -D.G(P[:, 0], P[:, 2]))
+            t = (y - C[1]) / q[:, 1]
+        P = C + t[:, None] * q
+        return P, X.tw(P[:, [0, 2]])
+
+
+if __name__ == '__main__':
+    import time
+
+    t = time.time()
+    w = Wagen()
+    print('Flaechen', round(time.time() - t, 1))
+    g = w.seite()
+    (
+        print('Felder', [(round(p.area), p.is_valid) for p in _ringe(g)])
+        if False
+        else print('Felder', [(type(g).__name__, len(getattr(g, 'geoms', [g])))], round(time.time() - t, 1))
+    )
+    P, N, F, _ = w.T[('lack', 'seite')].fertig()
+    print(P.shape, F.shape)
+    Q, tw = w.dlo()
+    print(np.c_[Q, tw][::12].round(2))

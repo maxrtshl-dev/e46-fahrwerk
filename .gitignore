@@ -4,3 +4,8 @@ dist/
 
 # Eigene Fotos bleiben privat (Fotopaket, siehe CLAUDE.md)
 public/foto/
+
+# Zwischenstände des Karosserie-Generators
+werkzeug/karosserie/.venv/
+werkzeug/karosserie/*.bin
+__pycache__/
