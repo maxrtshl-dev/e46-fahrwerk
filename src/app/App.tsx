@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { FINISHES } from "../stage/finishes";
 import { listPhotos, photoFor, type PhotoEntry } from "../stage/pack";
 import { wheelById } from "../db/wheels";
+import { CarView, POSES, type CarViewHandle } from "../ui/CarView";
 import { Stage, type Focus, type StageHandle, type Tag } from "../ui/Stage";
 import { de, Dot } from "../ui/kit/controls";
 import { Icon, type IconName } from "../ui/kit/icons";
@@ -15,7 +16,7 @@ import { VariantsPanel } from "../ui/panels/VariantsPanel";
 import { WheelPanel } from "../ui/panels/WheelPanel";
 import type { TechView } from "../ui/Technik";
 import { computeAll, useComputed } from "./compute";
-import { camber, stageState, type AxleKey } from "./stageState";
+import { camber, carState, stageState, type AxleKey } from "./stageState";
 import { baseData, initialSetup, useData, useSetup } from "./store";
 import { saveFile } from "./saveFile";
 import { findings, headline } from "./verdict";
@@ -65,6 +66,10 @@ export function App() {
   const noPhoto = broken || photos?.length === 0;
   const photo = photos && photoFor(photos, s.photo, focus)?.id;
   const stage = useRef<StageHandle>(null);
+  const car = useRef<CarViewHandle>(null);
+  /** Drehbares Modell; Fotos sind die zweite Ansicht. */
+  const [flat, setFlat] = useState(false);
+  const spatial = !flat && (s.photo === "3d" || noPhoto);
   const [height, setHeight] = useState(window.innerHeight);
   useEffect(() => {
     const f = () => setHeight(window.innerHeight);
@@ -77,6 +82,7 @@ export function App() {
   const reference = useMemo(() => (refF && refR ? { heightFront: refF, heightRear: refR } : null), [refF, refR]);
   const list = useMemo(() => findings(d, s, c), [d, s, c]);
   const head = headline(list);
+  const solid = useMemo(() => state && carState(d, state), [d, state]);
   const shown: Page = page ?? "hoehe";
 
   const sheet = Math.min(400, Math.max(264, Math.round(height * 0.44)));
@@ -111,11 +117,12 @@ export function App() {
   }, [s, c, shown, list]);
 
   const onMissing = useCallback(() => setBroken(true), []);
+  const onFlat = useCallback(() => setFlat(true), []);
   const closeMenu = useCallback(() => setMenu(null), []);
 
   const save = async () => {
     setMenu(null);
-    const blob = await stage.current?.picture();
+    const blob = await (spatial ? car : stage).current?.picture();
     if (blob) await saveFile(blob, "e46.jpg");
   };
 
@@ -145,17 +152,27 @@ export function App() {
   return (
     <div className={wide ? "app is-wide" : "app"}>
       <h1 className="sr-only">E46 Fahrwerk</h1>
-      <Stage ref={stage} photo={photo ?? null} reference={reference} state={state} live={live} focus={focus} insets={insets} tags={tags} dims={dims && shown === "hoehe"} onFocus={setFocus} onMissing={onMissing} />
-      {noPhoto && (
+      {spatial ? (
+        <CarView ref={car} state={solid} live={live} focus={focus} insets={insets} tags={tags} dims={dims && shown === "hoehe"} onFocus={setFocus} onError={onFlat} />
+      ) : (
+        <Stage ref={stage} photo={photo ?? null} reference={reference} state={state} live={live} focus={focus} insets={insets} tags={tags} dims={dims && shown === "hoehe"} onFocus={setFocus} onMissing={onMissing} />
+      )}
+      {noPhoto && flat && (
         <div className="no-photo">
           <p>Hier steht dein E46, sobald ein Fotopaket geladen ist.</p>
         </div>
       )}
       <div className="shade-top" />
-      {photos && photos.length > 1 && !(large && !wide) && (
+      {photos && photos.length > 0 && !(large && !wide) && (
         <div className="views" role="group" aria-label="Ansicht wählen" style={{ bottom: insets.bottom + (wide ? -16 : 12) }}>
+          {!flat && (
+            <button type="button" aria-pressed={spatial} aria-label="3D, drehbar" title="3D, drehbar" onClick={() => s.setPhoto("3d")}>
+              <img src="./modell/klein.webp" alt="" draggable={false} />
+              <i>3D</i>
+            </button>
+          )}
           {photos.map((p) => (
-            <button key={p.id} type="button" aria-pressed={p.id === photo} aria-label={p.title} title={p.title} onClick={() => {
+            <button key={p.id} type="button" aria-pressed={!spatial && p.id === photo} aria-label={p.title} title={p.title} onClick={() => {
                 s.setPhoto(p.id);
                 setFocus("auto");
               }}
@@ -188,16 +205,29 @@ export function App() {
                 <MenuItem
                   key={f}
                   label={l}
-                  checked={f === "auto" ? focus === "auto" && !photos?.find((p) => p.id === photo)?.near : focus === f}
+                  checked={f === "auto" ? focus === "auto" && (spatial || !photos?.find((p) => p.id === photo)?.near) : focus === f}
                   onClick={() => {
                     setFocus(f);
                     setMenu(null);
                     // „Ganzes Auto“ aus der Nahaufnahme heraus: zurück zum ersten Foto mit dem ganzen Wagen
                     const whole = photos?.find((p) => !p.near);
-                    if (f === "auto" && whole && photos?.find((p) => p.id === photo)?.near) s.setPhoto(whole.id);
+                    if (!spatial && f === "auto" && whole && photos?.find((p) => p.id === photo)?.near) s.setPhoto(whole.id);
                   }}
                 />
               ))}
+              {spatial && <hr />}
+              {spatial &&
+                POSES.map((p) => (
+                  <MenuItem
+                    key={p.id}
+                    label={p.label}
+                    onClick={() => {
+                      setFocus("auto");
+                      setMenu(null);
+                      window.setTimeout(() => car.current?.look(p.pose), 0);
+                    }}
+                  />
+                ))}
               <hr />
               <MenuItem label="Höhenmaße zeigen" checked={dims} onClick={() => setDims(!dims)} />
             </Menu>

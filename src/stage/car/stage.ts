@@ -136,6 +136,9 @@ export class CarStage {
   private view: OrbitView = { az: -40, el: 10, distance: 7000, target: [-1362, 0, 520], fov: 26, shift: [0, 0] };
   /** Etwas hat sich geändert, das ein neues Bild braucht. */
   dirty = true;
+  /** Auflösung in Bewegung, Bruchteil der vollen; im Stand immer voll. */
+  scale = 1;
+  private lowRes = false;
 
   constructor(
     private gl: THREE.WebGLRenderer,
@@ -183,7 +186,7 @@ export class CarStage {
       scene.add(m);
       return { scene, mat };
     };
-    this.out = full(OUT_FRAG, { uCol: { value: null }, uExposure: { value: 1.0 }, uPixel: { value: new THREE.Vector2() } });
+    this.out = full(OUT_FRAG, { uCol: { value: null }, uExposure: { value: 1.0 }, uPart: { value: 1 } });
     this.mix = full(`precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D uCol; void main() { o = vec4(texture(uCol, vUv).rgb, 1.0); }`, { uCol: { value: null } }, {
       blending: THREE.CustomBlending,
       blendSrc: THREE.ConstantAlphaFactor,
@@ -514,9 +517,22 @@ export class CarStage {
     bindStore(this.store, this.shown);
     const auto = gl.autoClear;
     gl.autoClear = false;
-    const first = this.dirty || !this.drawn;
+    const first = this.dirty || !this.drawn || (this.lowRes && !moving);
     if (first) this.stillN = 0;
-    if (first || this.stillN < this.o.still) {
+    if (moving && this.scale < 1) {
+      // In Bewegung zählt Tempo: kleineres Bild, ohne Glättung über mehrere Bilder
+      const [w, h] = [Math.round(this.width * this.scale), Math.round(this.height * this.scale)];
+      this.aim();
+      this.scene.updateMatrixWorld();
+      this.hdr.viewport.set(0, 0, w, h);
+      gl.setRenderTarget(this.hdr);
+      gl.clear(true, true, false);
+      gl.render(this.scene, this.cam);
+      this.hdr.viewport.set(0, 0, this.width, this.height);
+      this.lowRes = this.drawn = true;
+      this.dirty = false;
+    } else if (first || this.stillN < this.o.still) {
+      this.lowRes = false;
       const n = this.stillN;
       this.aim(n ? halton(n, 2) - 0.5 : 0, n ? halton(n, 3) - 0.5 : 0);
       this.scene.updateMatrixWorld();
@@ -531,7 +547,8 @@ export class CarStage {
       this.dirty = false;
       this.drawn = true;
     }
-    this.out.mat.uniforms.uCol!.value = this.acc.texture;
+    this.out.mat.uniforms.uCol!.value = this.lowRes ? this.hdr.texture : this.acc.texture;
+    this.out.mat.uniforms.uPart!.value = this.lowRes ? this.scale : 1;
     gl.setRenderTarget(target);
     gl.render(this.out.scene, this.quadCam);
     gl.autoClear = auto;

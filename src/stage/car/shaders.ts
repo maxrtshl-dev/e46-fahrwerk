@@ -189,7 +189,7 @@ in vec2 vUv;
 out vec4 o;
 uniform sampler2D uCol;
 uniform float uExposure;
-uniform vec2 uPixel;
+uniform float uPart;   // genutzter Teil des Bildspeichers
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 vec3 tone(vec3 c) {
   // nach Khronos „PBR Neutral“: Farben bleiben, Spitzen werden gestaucht
@@ -206,7 +206,7 @@ vec3 tone(vec3 c) {
 }
 vec3 srgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, 1e-5), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
 void main() {
-  vec3 c = texture(uCol, vUv).rgb;
+  vec3 c = texture(uCol, vUv * uPart).rgb;
   c = srgb(clamp(tone(c * uExposure), 0.0, 1.0));
   c += (hash(gl_FragCoord.xy) - 0.5) / 255.0;
   o = vec4(c, 1.0);

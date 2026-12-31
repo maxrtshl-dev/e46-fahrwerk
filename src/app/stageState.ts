@@ -4,6 +4,7 @@ import { req } from "../core/data";
 import { measuringRimJ, parseTireSize, sectionWidthOnRim } from "../core/tire";
 import { modelById, norm, sizeLabel, sizeKey } from "../db/tires";
 import type { StageState, StageWheel } from "../stage/photoStage";
+import type { CarStageState } from "../stage/car/stage";
 import type { Computed } from "./compute";
 import type { Setup } from "./store";
 
@@ -63,4 +64,9 @@ export function stageState(d: E46Data, s: Setup, c: Computed): StageState | null
   const rear = wheel(s, c, "rear");
   if (!front || !rear) return null;
   return { front, rear, heightFront: s.heightFront, heightRear: s.heightRear ?? req(d.vehicle.stockHeightRear) };
+}
+
+/** Für die drehbare Bühne kommt die seitliche Lage der Radlaufkante dazu: sie bestimmt, wie weit das Rad heraussteht. */
+export function carState(d: E46Data, s: StageState): CarStageState {
+  return { ...s, fenderFront: d.fitment.fenderLateralFront.value ?? 84, fenderRear: d.fitment.fenderLateralRear.value ?? 85 };
 }

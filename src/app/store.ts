@@ -94,7 +94,7 @@ export const initialSetup: Setup = {
   wheelSet: baseData.wheels.sets?.[0]?.id ?? null,
   design: "styling68",
   finish: "silber",
-  photo: "dreiviertel",
+  photo: "3d",
   tireModel: { front: null, rear: null },
   overrides: {},
   variants: [],
@@ -182,7 +182,7 @@ export const useSetup = create<Store>()(
     {
       name: "e46-fahrwerk-setup",
       storage: safeStorage,
-      version: 6,
+      version: 7,
       migrate: (old, version) => {
         const o = (old ?? {}) as Partial<Setup> & { measured?: Record<string, number | null> };
         const overrides: Overrides = {};
@@ -204,6 +204,8 @@ export const useSetup = create<Store>()(
           design: o.design ?? o.wheelStyle ?? initialSetup.design,
           finish: o.finish ?? initialSetup.finish,
           tireModel: o.tireModel ?? initialSetup.tireModel,
+          // v7: Der drehbare Wagen ist die erste Ansicht
+          ...(version < 7 ? { photo: initialSetup.photo } : {}),
           // v6: Die alte Grundstellung war die Serie – jetzt ist es der Wagen, wie er dasteht
           ...(version < 6 && (o.preset === "Serie" || o.preset === "Ist-Zustand") ? { preset: initialSetup.preset, heightFront: initialSetup.heightFront, heightRear: initialSetup.heightRear } : {}),
         } as Store;
