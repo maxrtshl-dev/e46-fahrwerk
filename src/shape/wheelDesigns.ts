@@ -17,6 +17,8 @@ export interface WheelDesign {
   boltDepth: number;
   /** Winkel der ersten Schraube gegen die erste Speiche, Grad. */
   boltAngle: number;
+  /** Ventil: Winkel gegen die erste Speiche, Grad; fehlt = nicht sichtbar. */
+  valve?: number;
   /** Was passiert, wenn die Anlagefläche tiefer liegt: ganze Scheibe wandert, oder nur die Mitte (konkav). */
   dish: "disc" | "concave";
   face: FaceSpec;
@@ -47,7 +49,7 @@ const arc = (cx: number, cy: number, r: number, a0: number, a1: number, n: numbe
 function boltPocket(angle: number, seat: number, face: (r: number) => number, o: { bore?: number; bowl?: number; run?: number; tip?: number } = {}): Recess[] {
   const { bore = 13.4, bowl = 16.8, run = 20, tip = 13.5 } = o;
   const along = (x: number, y: number) => rot([x, y], -angle)[1] - 60;
-  const mould = (s: number) => 7 * (1 - smoothstep(-6, run + tip, s));
+  const mould = (s: number) => 5 * (1 - smoothstep(-10, run + tip, s));
   return [
     {
       line: [...arc(0, 60, bowl, 170, 370, 24), ...arc(0, 60 + run, tip, 10, 170, 14)].map((p) => rot(p, angle)),
@@ -72,7 +74,7 @@ const S68_WINDOW: Pt[] = [
 ];
 const S68_PROFILE: Pt[] = [
   [30, 30.4], [40, 29.6], [60, 27.5], [70, 25.4], [80, 21.8], [90, 16.6], [100, 11.8], [110, 8.8], [120, 7.1], [135, 6.2], [150, 7.2],
-  [165, 10.4], [180, 14], [192, 16.6], [194.5, 17.6], [204, 24.5], [214, 28],
+  [165, 10.4], [180, 13.4], [192, 15], [200, 15.6], [206, 15.9], [210, 16.6], [214, 18.5],
 ];
 
 function styling68(): WheelDesign {
@@ -90,7 +92,7 @@ function styling68(): WheelDesign {
     line: symmetric([...arc(0, 60.4, 11.9, -90, 0, 9).slice(1), [12, 75], [11.9, 99], [11.6, 119], [11.3, 139], [11, 171], [10.9, 195], [10.9, 212]]),
     wall: 3.5,
     // Der Kanal beginnt flach am kleinen Loch und wird zum Schlitz hin tiefer.
-    depth: (_x, y) => 6.5 + 8.5 * smoothstep(58, 108, y) + 2 * smoothstep(176, 200, y),
+    depth: (_x, y) => 7.5 + 13.5 * smoothstep(60, 104, y),
   };
   return {
     id: "styling68",
@@ -100,6 +102,7 @@ function styling68(): WheelDesign {
     capDepth: 30.5,
     boltDepth: 45,
     boltAngle: 36,
+    valve: 180,
     dish: "disc",
     face: {
       repeat: 5,

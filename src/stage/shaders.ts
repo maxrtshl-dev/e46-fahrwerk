@@ -1,0 +1,249 @@
+// Ein Material für alles am Rad. Das Licht kommt aus gerichteten Proben mit Schattenkarten,
+// die über viele Bilder gemittelt werden – so entstehen weiche Schatten und Verdeckung aus
+// echter Geometrie statt aus einem Trick.
+
+export const VERT = /* glsl */ `
+in vec3 position;
+in vec3 normal;
+in vec2 uv;
+uniform mat4 modelMatrix;
+uniform mat4 viewMatrix;
+uniform mat4 projectionMatrix;
+uniform mat3 uTurn;
+out vec3 vWorld;
+out vec3 vNormal;
+out vec3 vObj;
+out vec2 vUv;
+out vec3 vTan;
+void main() {
+  vec4 w = modelMatrix * vec4(position, 1.0);
+  vWorld = w.xyz;
+  vNormal = uTurn * normal;
+  vObj = position;
+  vUv = uv;
+  float r = max(length(position.xy), 1e-3);
+  vTan = uTurn * vec3(-position.y / r, position.x / r, 0.0);
+  gl_Position = projectionMatrix * viewMatrix * w;
+}`;
+
+export const FRAG = /* glsl */ `
+precision highp float;
+precision highp samplerCube;
+#define LIGHTS 4
+#define PI 3.14159265
+in vec3 vWorld;
+in vec3 vNormal;
+in vec3 vObj;
+in vec2 vUv;
+in vec3 vTan;
+layout(location = 0) out vec4 oLit;
+layout(location = 1) out vec4 oCoat;
+layout(location = 2) out vec4 oInfo;
+
+uniform vec3 uEye;
+uniform vec3 uLightDir[LIGHTS];
+uniform vec3 uLightPow[LIGHTS];
+uniform mat4 uLightMat[LIGHTS];
+uniform sampler2D uShadow;
+uniform float uShadowTexel;
+uniform samplerCube uEnv;
+uniform float uEnvLod;
+
+uniform vec3 uBase;      // Farbe (bei Metall: Reflexionsgrad)
+uniform float uMetal;
+uniform float uRough;
+uniform float uCoat;     // Klarlack 0…1
+uniform float uCoatRough;
+uniform float uFlake;
+uniform int uKind;       // 0 glatt, 1 Reifenflanke, 2 Lauffläche, 3 Deckel, 4 Bremsscheibe, 5 Fotofläche
+uniform sampler2D uSkin;
+uniform vec4 uSkinMap;   // Flanke: 1/Bogenlänge, Höhe in mm, Texel u, Texel v
+uniform vec4 uTread;     // Lauffläche: Teilung, halbe Breite, Tiefe, Drehsinn
+uniform sampler2D uPhoto;
+uniform vec4 uPhotoMap;  // 1/(2R), Kamerafaktor, Kontrast, Anteil
+uniform vec4 uCar;       // Seitenebene y, Abschattung unter dem Wagen, aktiv, Seite (+1 links, −1 rechts)
+uniform vec4 uArch;      // Radlaufmitte x, z, Radius, aktiv
+
+float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+
+float shadowAt(int i, vec3 p) {
+  vec4 q = uLightMat[i] * vec4(p, 1.0);
+  vec3 s = q.xyz * 0.5 + 0.5;
+  if (s.x < 0.002 || s.x > 0.998 || s.y < 0.002 || s.y > 0.998) return 1.0;
+  vec2 cell = vec2(float(i & 1), float(i >> 1)) * 0.5;
+  vec2 uv = cell + s.xy * 0.5;
+  // vier Nachbarn weich gemischt: spart Treppen auf flachen Schatten
+  vec2 f = uv / uShadowTexel - 0.5;
+  vec2 b = floor(f); f -= b;
+  vec2 lo = cell + uShadowTexel * 0.75; vec2 hi = cell + 0.5 - uShadowTexel * 0.75;
+  #define TAP(o) step(s.z, texture(uShadow, clamp((b + o + 0.5) * uShadowTexel, lo, hi)).r)
+  return mix(mix(TAP(vec2(0, 0)), TAP(vec2(1, 0)), f.x), mix(TAP(vec2(0, 1)), TAP(vec2(1, 1)), f.x), f.y);
+}
+
+/** Licht von unten kommt von der Fahrbahn – und die liegt unter dem Wagen im Dunkeln. */
+float groundShade(vec3 p, vec3 l) {
+  if (l.z >= 0.0 || uCar.z < 0.5) return 1.0;
+  float y = (p.y - l.y * p.z / l.z) * uCar.w;
+  return mix(uCar.y, 1.0, smoothstep(uCar.x - 260.0, uCar.x + 620.0, y));
+}
+
+vec3 envAt(vec3 d, float rough) { return textureLod(uEnv, vec3(d.x, d.z, -d.y), uEnvLod * rough * (2.0 - rough)).rgb; }
+
+void main() {
+  vec3 N = normalize(vNormal);
+  vec3 V = normalize(uEye - vWorld);
+  vec3 geo = N;
+  if (dot(N, V) < 0.0 && uKind != 1 && uKind != 2) { N = -N; geo = N; }
+  vec3 base = uBase;
+  float rough = uRough;
+  float metal = uMetal;
+  float coat = uCoat;
+  float cavity = 1.0;
+
+  if (uKind == 1) {
+    // Flanke: Schrift, Rippen und Ringe als Höhenkarte
+    vec3 T = normalize(vTan - N * dot(vTan, N));
+    vec3 B = cross(T, N);
+    vec2 q = vec2(fract(-vUv.x / 6.2831853), clamp(vUv.y * uSkinMap.x, 0.0, 1.0));
+    vec2 w = vec2(max(uSkinMap.z, 0.5 * fwidth(vUv.x) / 6.2831853), max(uSkinMap.w, 0.5 * fwidth(vUv.y) * uSkinMap.x));
+    w.x = min(w.x, 0.01);
+    float hu = texture(uSkin, q + vec2(w.x, 0.0)).r - texture(uSkin, q - vec2(w.x, 0.0)).r;
+    float hv = texture(uSkin, q + vec2(0.0, w.y)).r - texture(uSkin, q - vec2(0.0, w.y)).r;
+    float r = length(vObj.xy);
+    vec2 g = vec2(-hu / (2.0 * w.x * 6.2831853 * r), hv * uSkinMap.x / (2.0 * w.y)) * uSkinMap.y;
+    N = normalize(N - T * g.x - B * g.y);
+    float h = texture(uSkin, q).r;
+    cavity = mix(0.72, 1.06, smoothstep(0.1, 0.75, h));
+    rough = mix(rough + 0.06, rough - 0.05, h);
+    base *= 0.93 + 0.14 * hash(floor(vObj.xy * 0.35));
+  } else if (uKind == 2) {
+    // Lauffläche: Querrillen je Schulter und Mittelrippe, Lamellen dazwischen
+    float a = vUv.y / uTread.y;
+    float s = abs(a);
+    float lane = step(0.66, s) + 2.0 * step(s, 0.24);
+    float skew = lane > 1.5 ? a * 1.6 : (s - 0.66) * 1.1 * sign(a);
+    float t = vUv.x * uTread.x / 6.2831853 * (lane > 1.5 ? 1.0 : 1.0) + skew * uTread.w + (lane < 0.5 ? 0.5 : 0.0);
+    float f = abs(fract(t) - 0.5);
+    float aa = fwidth(t) + 1e-4;
+    float cut = 1.0 - smoothstep(0.045, 0.045 + aa + 0.02, f);
+    float sipe = 1.0 - smoothstep(0.008, 0.008 + aa + 0.01, abs(fract(t + 0.5) - 0.5));
+    if (lane > 1.5) cut *= 0.75;
+    cavity = 1.0 - 0.86 * max(cut, sipe * 0.55);
+    rough = 0.82;
+  } else if (uKind == 3) {
+    float r = length(vUv);
+    vec3 tex = texture(uPhoto, vUv * uPhotoMap.x + 0.5).rgb;
+    base = mix(uBase, tex, uPhotoMap.w);
+  } else if (uKind == 4) {
+    float r = length(vObj.xy);
+    float ring = hash(vec2(floor(r * 1.7), 3.0));
+    base *= 0.85 + 0.25 * ring;
+    rough += 0.1 * ring;
+  } else if (uKind == 5) {
+    // Produktfoto auf der Sichtseite: Lage aus der Aufnahme mit endlichem Abstand
+    float k = uPhotoMap.x / (1.0 - vObj.z * uPhotoMap.y);
+    vec3 tex = texture(uPhoto, vObj.xy * k + 0.5).rgb;
+    base = mix(uBase, tex, uPhotoMap.w);
+  }
+  if (uFlake > 0.0) {
+    vec2 c = floor(vObj.xy * 3.0);
+    vec3 j = vec3(hash(c), hash(c + 17.0), hash(c + 31.0)) - 0.5;
+    float fade = 1.0 / (1.0 + 3.0 * fwidth(vObj.x) + 3.0 * fwidth(vObj.y));
+    N = normalize(N + j * uFlake * fade);
+  }
+
+  float nv = max(dot(N, V), 0.02);
+  float a = max(rough * rough, 0.012);
+  vec3 f0 = mix(vec3(0.04), base, metal);
+  vec3 dif = base * (1.0 - metal) / PI;
+  vec3 R = reflect(-V, geo);
+  vec3 lit = vec3(0.0);
+  float lobe = mix(14.0, 2.0, rough);
+  float seen = 0.0;
+  float want = 0.0;
+  vec3 P = vWorld + geo * 1.2;
+  for (int i = 0; i < LIGHTS; i++) {
+    vec3 L = uLightDir[i];
+    float g = groundShade(vWorld, L);
+    float s = shadowAt(i, P + L * 0.8) * g;
+    float nl = dot(N, L);
+    // Verdeckung der Spiegelkeule: Lichtproben, gewichtet mit ihrer Nähe zur Spiegelrichtung
+    float w = pow(max(dot(R, L), 0.0), lobe) * dot(uLightPow[i], vec3(0.333));
+    seen += w * s;
+    want += w;
+    if (nl <= 0.0 || dot(geo, L) <= 0.0) continue;
+    lit += dif * uLightPow[i] * (nl * s * cavity);
+  }
+  // Glanz des Grundlacks aus der gefilterten Umgebung (Split-Sum nach Karis/Lazarov)
+  vec4 k0 = rough * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
+  float a004 = min(k0.x * k0.x, exp2(-9.28 * nv)) * k0.x + k0.y;
+  vec2 ab = vec2(-1.04, 1.04) * a004 + k0.zw;
+  vec3 Rn = reflect(-V, N);
+  Rn = normalize(mix(Rn, N, a * a));
+  vec3 gloss = envAt(Rn, rough) * (f0 * ab.x + ab.y) * groundShade(vWorld, Rn) * cavity;
+  // Klarlack: scharfe Spiegelung, die Verdeckung kommt aus den Lichtproben dazu
+  float fc = (0.04 + 0.96 * pow(1.0 - max(dot(geo, V), 0.0), 5.0)) * coat;
+  vec3 mirror = envAt(R, uCoatRough) * fc * groundShade(vWorld, R) + gloss * (1.0 - fc);
+  lit *= 1.0 - fc;
+
+  // Anteil vor der Karosserie: Punkte außerhalb der Seitenebene verdeckt der Kotflügel nicht
+  float front = 0.0;
+  if (uArch.w > 0.5) {
+    vec3 d = vWorld - uEye;
+    float t = (uCar.x * uCar.w - uEye.y) / d.y;
+    front = t > 1.0 ? 1.0 : 0.0;
+  }
+  oLit = vec4(lit, 1.0);
+  oCoat = vec4(mirror, 1.0);
+  oInfo = vec4(seen, want, front, 1.0);
+}`;
+
+export const DEPTH_VERT = /* glsl */ `
+in vec3 position;
+uniform mat4 modelMatrix;
+uniform mat4 viewMatrix;
+uniform mat4 projectionMatrix;
+void main() { gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(position, 1.0); }`;
+
+export const DEPTH_FRAG = /* glsl */ `
+precision mediump float;
+out vec4 o;
+void main() { o = vec4(1.0); }`;
+
+export const QUAD_VERT = /* glsl */ `
+in vec3 position;
+out vec2 vUv;
+void main() { vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+
+/** Laufendes Mittel: neu = alt + (Bild − alt)/n. Braucht keine additive Mischung in Fließkomma. */
+export const MEAN_FRAG = /* glsl */ `
+precision highp float;
+in vec2 vUv;
+uniform sampler2D uOld0; uniform sampler2D uOld1; uniform sampler2D uOld2;
+uniform sampler2D uNew0; uniform sampler2D uNew1; uniform sampler2D uNew2;
+uniform float uK;
+layout(location = 0) out vec4 o0;
+layout(location = 1) out vec4 o1;
+layout(location = 2) out vec4 o2;
+void main() {
+  o0 = mix(texture(uOld0, vUv), texture(uNew0, vUv), uK);
+  o1 = mix(texture(uOld1, vUv), texture(uNew1, vUv), uK);
+  o2 = mix(texture(uOld2, vUv), texture(uNew2, vUv), uK);
+}`;
+
+/** Zusammenführen: linear, vormultipliziert; Alpha = Deckung. Zweiter Ausgang: Anteil vor der Karosserie. */
+export const RESOLVE_FRAG = /* glsl */ `
+precision highp float;
+in vec2 vUv;
+uniform sampler2D u0; uniform sampler2D u1; uniform sampler2D u2;
+layout(location = 0) out vec4 o0;
+layout(location = 1) out vec4 o1;
+void main() {
+  vec4 a = texture(u0, vUv);
+  vec4 b = texture(u1, vUv);
+  vec4 c = texture(u2, vUv);
+  float v = c.g > 1e-6 ? c.r / c.g : 1.0;
+  // kleiner Rest für mehrfach gespiegeltes Licht zwischen hellen Flächen
+  o0 = vec4(a.rgb + b.rgb * mix(0.06, 1.0, v), a.a);
+  o1 = vec4(a.a > 1e-4 ? c.b / a.a : 0.0, v, 0.0, 1.0);
+}`;

@@ -393,10 +393,11 @@ function rimProfile(s: RimSpec): ProfilePoint[] {
   const R = flangeRadius(s.inch);
   const w = s.J * 25.4 + 2 * FLANGE_TOP;
   const lip: Record<RimSpec["lip"], [number, number, boolean?][]> = {
-    // gemessen an der Styling 68: Lippe fällt kegelig bis r−20 / Tiefe 12, dann Absatz
+    // Styling 68: fast ebener Ring, der nach innen immer steiler wird, dann ein Absatz. Lage der
+    // Kante aus der Parallaxe, Neigung aus dem Helligkeitsverlauf über den Ring im Foto.
     step: [
-      [0, 0.4], [-0.4, -1.4], [-1.6, -3], [-3.4, -3.9], [-5.6, -4], [-8.2, -3], [-11, -0.6], [-14.2, 3.4], [-17, 8],
-      [-18.7, 11.2], [-19.5, 13], [-20.2, 15.4], [-21.6, 19], [-23.6, 22], [-25.4, 24.4], [-26.6, 28], [-27.6, 36], [-29.4, 44],
+      [0, 0.4], [-0.25, -0.8], [-0.9, -1.8], [-1.9, -2.35], [-3.4, -2.4], [-6, -2.15], [-9, -1.65], [-12, -0.95], [-15, 0.05], [-17.4, 1.2],
+      [-18.9, 2.4], [-19.8, 4.2], [-20.3, 7.4], [-21.2, 10.8], [-23.6, 14], [-27.6, 18.4], [-32, 23.6], [-36.2, 30], [-39, 38.5], [-40.6, 50], [-41.2, 66], [-41, 82],
     ],
     flush: [
       [0, 0.4], [-0.3, -1.2], [-1.2, -2.6], [-2.6, -3.3], [-4.6, -3.4], [-7, -2.7], [-9, -1.2], [-11, 2], [-12.6, 6.5],
@@ -483,6 +484,20 @@ export function boltMesh(): Mesh {
   }
   b.add(revolve([{ r: 6, z: -2 }, { r: 12.4, z: 1.5 }, { r: 12.4, z: 3 }, { r: 9, z: 3.2 }], 28));
   return b.build();
+}
+
+/** Gummiventil: Fuß in der Bohrung, Schaft, Kappe. Ursprung am Sitz, z zeigt aus der Felge heraus. */
+export function valveMesh(): Mesh {
+  return revolve(
+    refine(
+      [
+        { r: 8.6, z: -1 }, { r: 8.4, z: 1.6 }, { r: 6.4, z: 3 }, { r: 4.9, z: 6 }, { r: 4.5, z: 14 }, { r: 4.4, z: 17 }, { r: 5, z: 17.6 },
+        { r: 5, z: 25 }, { r: 4.2, z: 26.6 }, { r: 0.01, z: 27 },
+      ],
+      2,
+    ),
+    20,
+  );
 }
 
 /** Nabendeckel Ø 68: gewölbte Scheibe mit Ring. Texturkoordinaten = Lage in mm. */
