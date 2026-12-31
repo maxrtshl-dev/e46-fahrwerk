@@ -88,6 +88,10 @@ uniform vec4 uSkinMap;   // Flanke: 1/Bogenlänge, Höhe in mm, Texel u, Texel v
 uniform vec4 uTread;     // Lauffläche: Teilung, halbe Breite, Tiefe, Drehsinn; Felgenbett: Schmutzfarbe, Menge
 uniform sampler2D uPhoto;
 uniform vec4 uPhotoMap;  // 1/(2R), Kamerafaktor, Kontrast, Anteil
+#ifdef CUT
+uniform vec4 uCut;       // Schnittebene: Normale zur weggenommenen Seite, Abstand
+uniform vec4 uCutTone;   // Ton der Flächen, auf die man durch den Schnitt von innen schaut; w = 1: auch Vorderseiten
+#endif
 uniform vec4 uCar;       // Seitenebene y, Abschattung unter dem Wagen, aktiv, Seite (+1 links, −1 rechts)
 uniform vec4 uArch;      // Radlaufmitte x, z, Radius, aktiv
 
@@ -123,8 +127,18 @@ SURROUND
 #endif
 
 void main() {
+#ifdef CUT
+  if (dot(uCut.xyz, vWorld) > uCut.w) discard;
+#endif
   vec3 N = normalize(vNormal);
   vec3 V = normalize(uEye - vWorld);
+#ifdef CUT
+  if (!gl_FrontFacing || uCutTone.w > 0.5) {
+    // Ein gleichmäßiger Ton wirkt wie eine gefüllte Schnittfläche
+    oCol = vec4(uCutTone.rgb, 1.0);
+    return;
+  }
+#endif
   vec3 geo = N;
   if (dot(N, V) < 0.0 && uKind != 1 && uKind != 2) { N = -N; geo = N; }
   vec3 base = uBase;

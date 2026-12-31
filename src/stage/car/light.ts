@@ -8,7 +8,7 @@ import * as THREE from "three";
 import { sampleLights } from "../env";
 import { DEPTH_FRAG, DEPTH_VERT } from "../shaders";
 import { roomEnv } from "./room";
-import { BAKE_FRAG, BAKE_VERT, FLOOR_FRAG, FLOOR_VERT } from "./shaders";
+import { BAKE_FRAG, BAKE_VERT, CUT_DEPTH_FRAG, CUT_DEPTH_VERT, FLOOR_FRAG, FLOOR_VERT } from "./shaders";
 
 export const LAYER = { view: 0, cast: 1, bake: 2 } as const;
 const LIGHTS = 4;
@@ -110,6 +110,10 @@ export class LightRig {
   private readonly size: number;
   private readonly map: THREE.WebGLRenderTarget;
   private readonly depth = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: DEPTH_VERT, fragmentShader: DEPTH_FRAG, side: THREE.DoubleSide, colorWrite: false });
+  /** Für den geöffneten Wagen; die Ebene setzt jeder Schattenwerfer selbst (siehe turning). */
+  private readonly depthCut = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: CUT_DEPTH_VERT, fragmentShader: CUT_DEPTH_FRAG, side: THREE.DoubleSide, colorWrite: false, uniforms: { uCut: { value: new THREE.Vector4(0, 0, 0, 1) } } });
+  /** Wagen ist aufgeschnitten. */
+  open = false;
   private readonly cam = new THREE.OrthographicCamera();
   private readonly rays: Ray[][];
   private readonly bakeCam = new THREE.Camera();
@@ -194,7 +198,7 @@ export class LightRig {
     const four = this.rays[store.step]!;
     const half = this.size / 2;
     const old = scene.overrideMaterial;
-    scene.overrideMaterial = this.depth;
+    scene.overrideMaterial = this.open ? this.depthCut : this.depth;
     const t = this.map;
     t.scissorTest = false;
     t.viewport.set(0, 0, this.size, this.size);
@@ -239,6 +243,7 @@ export class LightRig {
     this.map.dispose();
     this.map.depthTexture?.dispose();
     this.depth.dispose();
+    this.depthCut.dispose();
     this.floorMat.dispose();
   }
 }

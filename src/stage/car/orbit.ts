@@ -10,6 +10,12 @@ export interface Pose {
   zoom: number;
 }
 
+/** Ausschnitt statt Wagen oder Rad: Mitte und Eckpunkte in der Welt. */
+export interface Detail {
+  center: [number, number, number];
+  box: [number, number, number][];
+}
+
 /** Freie Fläche der Zeichenfläche in Bildschirmpunkten. */
 export interface Window {
   width: number;
@@ -26,6 +32,10 @@ const rad = (d: number) => (d * Math.PI) / 180;
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 /** Kürzester Weg von a nach b, Grad. */
 export const turn = (a: number, b: number) => ((((b - a) % 360) + 540) % 360) - 180;
+const blend = (a: Detail, b: Detail, k: number): Detail => {
+  const mix = (p: [number, number, number], q: [number, number, number]) => p.map((v, i) => v + (q[i]! - v) * k) as [number, number, number];
+  return { center: mix(a.center, b.center), box: b.box.map((q, i) => mix(a.box[i] ?? q, q)) };
+};
 const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 
 /** Umriss des Wagens in groben Ecken; daraus folgt, wie nah die Kamera heran darf. */
@@ -50,7 +60,11 @@ export class Orbit {
   private vEl = 0;
   private held = false;
   private last = 0;
-  private trip: { from: Pose; to: Pose; blend: number; t0: number; ms: number } | null = null;
+  private trip: { from: Pose; to: Pose; blend: number; hold: number; detail: Detail | null; t0: number; ms: number } | null = null;
+  /** Ausschnitt, auf den der Blick gerade zeigt, und wie stark (0…1). */
+  private detail: Detail | null = null;
+  private hold = 0;
+  private goal: Detail | null = null;
   /** 0 = Blick aufs ganze Auto, 1 = auf das Rad; läuft bei Fahrten weich mit. */
   private near = 0;
   private wheelX = 0;
@@ -68,6 +82,9 @@ export class Orbit {
     const t = this.trip;
     if (!t) return;
     this.near = this.look === "auto" ? 0 : 1;
+    this.wheelX = this.tripX.to;
+    this.hold = this.goal ? 1 : 0;
+    this.detail = this.goal;
     this.trip = null;
   }
 
@@ -94,16 +111,18 @@ export class Orbit {
   }
   zoomBy(f: number) {
     if (this.trip) this.finishTrip();
-    this.pose.zoom = clamp(this.pose.zoom * f, ZOOM_MIN, ZOOM_MAX);
+    this.pose.zoom = clamp(this.pose.zoom * f, this.goal ? 0.28 : ZOOM_MIN, ZOOM_MAX);
   }
 
-  /** Weiche Fahrt zu einer Ansicht. */
-  go(look: Look, to: Partial<Pose>, now: number, ms = 900, wheelX?: number) {
+  /** Weiche Fahrt zu einer Ansicht; detail: auf diesen Ausschnitt. */
+  go(look: Look, to: Partial<Pose>, now: number, ms = 900, wheelX?: number, detail: Detail | null = null) {
     const from = { ...this.pose };
     const target = { ...from, ...to };
     target.az = from.az + turn(from.az, target.az);
     if (wheelX !== undefined && this.near < 0.01) this.wheelX = wheelX;
-    this.trip = { from, to: target, blend: this.near, t0: now, ms };
+    this.trip = { from, to: target, blend: this.near, hold: this.hold, detail: this.hold > 0.01 ? this.detail : null, t0: now, ms };
+    this.goal = detail;
+    if (detail && !this.trip.detail) this.detail = detail;
     this.tripX = { from: this.wheelX, to: wheelX ?? this.wheelX };
     this.look = look;
     this.vAz = this.vEl = 0;
@@ -125,6 +144,8 @@ export class Orbit {
       const goal = this.look === "auto" ? 0 : 1;
       this.near = t.blend + (goal - t.blend) * k;
       this.wheelX = this.tripX.from + (this.tripX.to - this.tripX.from) * k;
+      this.hold = t.hold + ((this.goal ? 1 : 0) - t.hold) * k;
+      if (this.goal && t.detail) this.detail = blend(t.detail, this.goal, k);
       if (q >= 1) this.finishTrip();
       return true;
     }
@@ -141,6 +162,13 @@ export class Orbit {
     return true;
   }
 
+  /** Ausschnitt nachführen, wenn sich Höhe oder Rad ändern; keine Fahrt. */
+  follow(detail: Detail) {
+    if (!this.goal) return;
+    this.goal = detail;
+    if (!this.trip) this.detail = detail;
+  }
+
   get moving() {
     return this.held || !!this.trip || this.vAz !== 0 || this.vEl !== 0;
   }
@@ -154,7 +182,11 @@ export class Orbit {
     const wide = 1 - Math.min(1, Math.abs(s) * 2.2);
     const car: [number, number, number] = [-1440, 0, 560];
     const wheel: [number, number, number] = [this.wheelX, -760 * face * (1 - 0.0 * wide), 350];
-    const target = car.map((v, i) => v + (wheel[i]! - v) * k) as [number, number, number];
+    const h = this.detail ? this.hold : 0;
+    const target = car.map((v, i) => {
+      const t = v + (wheel[i]! - v) * k;
+      return h ? t + (this.detail!.center[i]! - t) * h : t;
+    }) as [number, number, number];
     const { insets: i } = w;
     const fw = Math.max(80, w.width - i.left - i.right);
     const fh = Math.max(80, w.height - i.top - i.bottom);
@@ -176,7 +208,9 @@ export class Orbit {
     const one = fit(wheelBox(this.wheelX, Math.sign(s) || 1).map(([x, y, z]) => [x, -y, z]), fw * 0.98, fh * 0.98);
     const both = fit([...wheelBox(this.wheelX, 1), ...wheelBox(this.wheelX, -1)], fw * 0.96, fh * 0.96);
     const close = one + (both - one) * Math.pow(wide, 1.5);
-    const distance = Math.max(620, Math.exp(Math.log(whole) + (Math.log(close) - Math.log(whole)) * k) / zoom);
+    let log = Math.log(whole) + (Math.log(close) - Math.log(whole)) * k;
+    if (h) log += (Math.log(fit(this.detail!.box, fw * 0.98, fh * 0.94)) - log) * h;
+    const distance = Math.max(h > 0.5 ? 260 : 620, Math.exp(log) / zoom);
     return {
       az,
       el,

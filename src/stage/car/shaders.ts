@@ -53,6 +53,21 @@ void main() {
   gl_PointSize = 1.0;
 }`;
 
+/** Schattenwerfer bei geöffnetem Wagen: Was vor der Schnittebene liegt, wirft keinen Schatten. */
+export const CUT_DEPTH_VERT = /* glsl */ `
+in vec3 position;
+uniform mat4 modelMatrix;
+uniform mat4 viewMatrix;
+uniform mat4 projectionMatrix;
+out vec3 vWorld;
+void main() { vec4 w = modelMatrix * vec4(position, 1.0); vWorld = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
+export const CUT_DEPTH_FRAG = /* glsl */ `
+precision highp float;
+in vec3 vWorld;
+uniform vec4 uCut;
+out vec4 o;
+void main() { if (dot(uCut.xyz, vWorld) > uCut.w) discard; o = vec4(1.0); }`;
+
 const LIGHT_GLSL = /* glsl */ `
 #define LIGHTS 4
 uniform vec3 uLightDir[LIGHTS];
@@ -158,8 +173,14 @@ out vec4 o;
 uniform vec3 uEye;
 uniform vec4 uGlass;   // Farbe der Tönung, Deckung bei senkrechtem Blick
 uniform float uGloss;
+#ifdef CUT
+uniform vec4 uCut;
+#endif
 ${SURROUND_GLSL}
 void main() {
+#ifdef CUT
+  if (dot(uCut.xyz, vWorld) > uCut.w) discard;
+#endif
   vec3 N = normalize(vNormal);
   vec3 V = normalize(uEye - vWorld);
   if (dot(N, V) < 0.0) N = -N;

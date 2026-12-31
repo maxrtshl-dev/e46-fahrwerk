@@ -85,8 +85,14 @@ function makePart(m: Mesh, mat: THREE.RawShaderMaterial, name: string): THREE.Me
 
 export function turning<T extends THREE.Mesh | THREE.Points>(o: T, mat: THREE.RawShaderMaterial): T {
   o.frustumCulled = false;
-  o.onBeforeRender = () => {
-    if (mat.uniforms.uTurn) {
+  o.onBeforeRender = (_gl, _scene, _cam, _geo, used) => {
+    // Schattenlauf mit gemeinsamem Material: jede Form bringt ihre Schnittebene selbst mit
+    const u = (used as THREE.RawShaderMaterial).uniforms;
+    if (used !== mat && u?.uCut && o.userData.cut) {
+      u.uCut.value = o.userData.cut;
+      (used as THREE.RawShaderMaterial).uniformsNeedUpdate = true;
+    }
+    if (mat.uniforms?.uTurn) {
       (mat.uniforms.uTurn.value as THREE.Matrix3).setFromMatrix4(o.matrixWorld);
       mat.uniformsNeedUpdate = true;
     }

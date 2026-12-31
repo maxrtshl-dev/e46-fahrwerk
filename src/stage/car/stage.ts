@@ -8,11 +8,13 @@ import { halton, lightUniforms } from "../shot";
 import type { StageState, StageWheel } from "../photoStage";
 import { buildWheel, disposeWheel, material, spinRim, turning, type PartKit } from "../wheelModel";
 import type { Axle, BodyModel } from "./body";
+import { BodyCut, cutFrom, cutPlane, disposeCaps, FILL, NO_CUT, radial, wheelCaps, type CutSpec, type LineUniforms, type Side } from "./cut";
 import { bindStore, LAYER, LightRig, LightStore, storeUniforms } from "./light";
+import type { Detail } from "./orbit";
 import { FLOOR_ALBEDO, roomEnv } from "./room";
 import { BACK_FRAG, BACK_VERT, CAR_FRAG, GLASS_FRAG, OUT_FRAG, OUT_VERT } from "./shaders";
 
-export type Side = "right" | "left";
+export type { CutSpec, Side } from "./cut";
 export const AXLES: Axle[] = ["front", "rear"];
 export const SIDES: Side[] = ["right", "left"];
 const sign = (s: Side): -1 | 1 => (s === "right" ? -1 : 1);
@@ -65,10 +67,22 @@ const GLASS: Record<string, [number, number, number, number, number]> = {
   klar: [0.02, 0.0205, 0.021, 0.06, 1],
 };
 
+/** Ton der Flächen, auf die man durch den Schnitt von innen schaut. */
+const INSIDE = { body: FILL, wheel: [0.012, 0.012, 0.013] } as const;
+/** Innenflächen der Karosserie, die im Schnitt als gefüllt gelten. */
+const FILLED = new Set(["unten"]);
+
 interface WheelUnit {
   axle: Axle;
   side: Side;
   group: THREE.Group;
+  /** Schnittebene im Bild und im Schattenlauf. */
+  cut: { value: THREE.Vector4 };
+  light: THREE.Vector4;
+  /** Gefüllte Schnittflächen, solange der Wagen offen ist. */
+  caps: THREE.Group | null;
+  capKey: string;
+  line: LineUniforms;
 }
 /** Vier Räder mit ihrem Platz im Lichtspeicher. */
 interface WheelSet {
@@ -136,6 +150,18 @@ export class CarStage {
   private view: OrbitView = { az: -40, el: 10, distance: 7000, target: [-1362, 0, 520], fov: 26, shift: [0, 0] };
   /** Etwas hat sich geändert, das ein neues Bild braucht. */
   dirty = true;
+  /** Bildpunkte des Speichers je Bildschirmpunkt; hält feine Linien gleich breit. */
+  pixel = 1;
+  private cut: CutSpec | null = null;
+  private slide = 0;
+  /** Lage der Ebene beim letzten Umriss. */
+  private cutAt = -1;
+  /** Schnitt, für den das Licht gerechnet wird; beim Schließen schon wieder keiner. */
+  private lightCut: CutSpec | null = null;
+  private readonly bodyCut = { value: NO_CUT() };
+  private readonly bodyLight = NO_CUT();
+  private readonly line: LineUniforms = { uN: { value: new THREE.Vector3(1, 0, 0) }, uPx: { value: new THREE.Vector2(0.001, 0.6) } };
+  private readonly section = new BodyCut(this.line);
   /** Auflösung in Bewegung, Bruchteil der vollen; im Stand immer voll. */
   scale = 1;
   private lowRes = false;
@@ -161,6 +187,7 @@ export class CarStage {
     this.scene.add(this.body);
     this.body.matrixAutoUpdate = false;
     this.makeBody();
+    this.scene.add(this.section.group);
 
     const quad = new THREE.PlaneGeometry(2, 2);
     this.back = new THREE.Mesh(
@@ -193,7 +220,7 @@ export class CarStage {
       blendDst: THREE.OneMinusConstantAlphaFactor,
     });
     const rt = { type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false } as const;
-    this.hdr = new THREE.WebGLRenderTarget(4, 4, { ...rt, samples: this.o.samples, depthBuffer: true });
+    this.hdr = new THREE.WebGLRenderTarget(4, 4, { ...rt, samples: this.o.samples, depthBuffer: true, stencilBuffer: true });
     this.acc = new THREE.WebGLRenderTarget(4, 4, { ...rt, depthBuffer: false });
   }
 
@@ -222,7 +249,8 @@ export class CarStage {
   }
 
   private makeBody() {
-    const kit: PartKit = { ...this.kit, defines: { BAKED: 1, NEAR: 1 } };
+    const cutU = { uCut: this.bodyCut };
+    const kit: PartKit = { ...this.kit, uniforms: { ...this.shared, ...cutU }, defines: { BAKED: 1, NEAR: 1 } };
     let opaque = 0;
     for (const g of this.model.groups) {
       const glass = GLASS[g.stoff];
@@ -233,7 +261,7 @@ export class CarStage {
           vertexShader: VERT,
           fragmentShader: GLASS_FRAG,
           defines: { BAKED: 1, NEAR: 1 },
-          uniforms: { ...this.shared, uTurn: { value: new THREE.Matrix3() }, uBakeAt: { value: 0 }, uGlass: { value: new THREE.Vector4(...(glass.slice(0, 4) as [number, number, number, number])) }, uGloss: { value: glass[4] } },
+          uniforms: { ...this.shared, ...cutU, uTurn: { value: new THREE.Matrix3() }, uBakeAt: { value: 0 }, uGlass: { value: new THREE.Vector4(...(glass.slice(0, 4) as [number, number, number, number])) }, uGloss: { value: glass[4] } },
           transparent: true,
           depthWrite: false,
           blending: THREE.CustomBlending,
@@ -242,7 +270,7 @@ export class CarStage {
         });
       } else {
         const s = SURFACE[g.stoff] ?? SURFACE.schwarz!;
-        mat = material(kit, s.paint, { uKind: s.kind ?? 0 });
+        mat = material(kit, s.paint, { uKind: s.kind ?? 0, uCutTone: new THREE.Vector4(...INSIDE.body, FILLED.has(g.stoff) ? 1 : 0) });
         mat.side = g.stoff === "gitter" ? THREE.DoubleSide : THREE.FrontSide;
         opaque = Math.max(opaque, g.ab + g.n);
       }
@@ -254,7 +282,8 @@ export class CarStage {
     // Schattenwerfer: alles Undurchsichtige in einem Zug
     const cast = new THREE.Mesh(this.geometry(0, opaque), new THREE.MeshBasicMaterial());
     cast.layers.set(LAYER.cast);
-    cast.frustumCulled = false;
+    turning(cast, cast.material as unknown as THREE.RawShaderMaterial);
+    cast.userData.cut = this.bodyLight;
     this.body.add(cast);
     const pg = new THREE.BufferGeometry();
     pg.setAttribute("position", this.model.position);
@@ -293,9 +322,120 @@ export class CarStage {
     this.relight = true;
   }
 
+  /** Welche Schnitte gerade im Bild sind. slide: Ebene steht noch so viele mm vor ihrer Endlage. */
+  setCut(c: CutSpec | null, slide = 0, light: CutSpec | null = c) {
+    const same = (a: CutSpec | null, b: CutSpec | null) => a === b || (!!a && !!b && a.axle === b.axle && a.side === b.side && a.angle === b.angle);
+    const [was, lit] = [this.cut, this.lightCut];
+    this.cut = c;
+    this.slide = slide;
+    this.lightCut = light;
+    if (!was !== !c) this.openUp(!!c);
+    this.placeCut(!same(was, c));
+    if (!same(lit, light)) this.relight = true;
+    this.dirty = true;
+  }
+  /** So weit muss die Ebene fahren, bis sie ganz vor dem Wagen steht. */
+  cutReach(c: CutSpec): number {
+    if (!this.state) return 0;
+    const p = cutPlane(this.hub(c.axle, c.side), this.axis(c.axle, c.side), c, new THREE.Vector4());
+    let far = 0;
+    for (const x of [-3730, 775]) for (const y of [-880, 880]) for (const z of [0, 1390]) far = Math.max(far, x * p.x + y * p.y + z * p.z - p.w);
+    return far;
+  }
+
+  /** Blick auf den Schnitt: Ausschnitt um Reifenschulter und Radlauf, fast senkrecht auf die Ebene. */
+  cutView(c: CutSpec): { az: number; el: number; detail: Detail } {
+    const [h, out] = [this.hub(c.axle, c.side), this.axis(c.axle, c.side)];
+    const r = radial(out, c.angle);
+    const p = cutPlane(h, out, c, new THREE.Vector4());
+    const at = (a: number, d: number): [number, number, number] => h.clone().addScaledVector(out, a).addScaledVector(r, d).toArray();
+    const tilt = (Math.asin(Math.max(-1, Math.min(1, p.z))) * 180) / Math.PI;
+    const back = cutFrom(c) < 0;
+    const s = sign(c.side);
+    return {
+      az: back ? s * 166 : s * 14,
+      el: Math.min(58, Math.max(3, tilt * 0.9 + 4)),
+      detail: { center: at(6, 300), box: [at(-172, 185), at(-172, 418), at(188, 185), at(188, 418)] },
+    };
+  }
+
+  private openUp(on: boolean) {
+    const each = (o: THREE.Object3D) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      const m = o.material as THREE.RawShaderMaterial;
+      if (!m.uniforms?.uCut) return;
+      if (on) m.defines.CUT = 1;
+      else delete m.defines.CUT;
+      // Außenhaut ist sonst einseitig: im Schnitt braucht es auch ihre Rückseite
+      if (m.uniforms.uKind && o.parent === this.body) m.side = on || o.name === "gitter" ? THREE.DoubleSide : THREE.FrontSide;
+      m.needsUpdate = true;
+    };
+    this.body.traverse(each);
+    for (const w of [this.wheels, this.next]) for (const u of w?.units ?? []) u.group.traverse(each);
+    this.section.group.visible = on;
+  }
+
+  private axis(axle: Axle, side: Side) {
+    return outward(sign(side), this.state![axle].camberDeg, 0);
+  }
+
+  /** Ebenen an die Radachse legen, Schnittkanten und Schnittflächen nachziehen. */
+  private placeCut(rebuild = true) {
+    if (!this.state) return;
+    const planes = (c: CutSpec | null, slide: number, body: THREE.Vector4, unit: (u: WheelUnit) => THREE.Vector4) => {
+      if (c) cutPlane(this.hub(c.axle, c.side), this.axis(c.axle, c.side), c, body).w += slide;
+      else body.set(0, 0, 0, 1);
+      for (const w of [this.wheels, this.next])
+        for (const u of w?.units ?? []) {
+          if (c && u.axle === c.axle) cutPlane(this.hub(u.axle, u.side), this.axis(u.axle, u.side), { ...c, side: u.side }, unit(u)).w += slide;
+          else unit(u).copy(body);
+        }
+    };
+    planes(this.lightCut, 0, this.bodyLight, (u) => u.light);
+    planes(this.cut, this.slide, this.bodyCut.value, (u) => u.cut.value);
+    const c = this.cut;
+    if (!c) {
+      for (const w of [this.wheels, this.next]) for (const u of w?.units ?? []) this.dropCaps(u);
+      return;
+    }
+    const p = this.bodyCut.value;
+    this.line.uN.value.set(p.x, p.y, p.z);
+    if (rebuild || this.slide !== this.cutAt) this.section.update(this.model, this.body.matrix, p, this.hub(c.axle, c.side), radial(this.axis(c.axle, c.side), c.angle));
+    this.cutAt = this.slide;
+    for (const u of this.wheels?.units ?? []) {
+      if (u.axle !== c.axle) {
+        this.dropCaps(u);
+        continue;
+      }
+      const w = this.state[u.axle];
+      const key = JSON.stringify([w.design, w.tire, w.et, w.spacer, w.staticRadius, w.discRadius, c.angle]);
+      if (u.capKey !== key) {
+        this.dropCaps(u);
+        u.caps = wheelCaps(w, { ...c, side: u.side }, u.line);
+        u.caps.matrixAutoUpdate = false;
+        u.capKey = key;
+        this.scene.add(u.caps);
+      }
+      const q = u.cut.value;
+      u.line.uN.value.set(q.x, q.y, q.z);
+      u.caps!.matrix.copy(u.group.matrix);
+      u.caps!.matrixWorldNeedsUpdate = true;
+      u.caps!.visible = this.slide < 0.5;
+    }
+  }
+  private dropCaps(u: WheelUnit) {
+    if (u.caps) {
+      this.scene.remove(u.caps);
+      disposeCaps(u.caps);
+    }
+    u.caps = null;
+    u.capKey = "";
+  }
+
   private drop(w: WheelSet | null) {
     if (!w) return;
     for (const u of w.units) {
+      this.dropCaps(u);
       this.scene.remove(u.group);
       u.group.traverse((o) => {
         if (o instanceof THREE.Points) (o.material as THREE.Material).dispose();
@@ -310,7 +450,10 @@ export class CarStage {
     const units: WheelUnit[] = [];
     for (const axle of AXLES)
       for (const side of SIDES) {
-        const g = buildWheel({ ...s[axle], detail: this.o.detail }, this.shared, this.cap, this.kit);
+        const cut = { value: NO_CUT() };
+        const light = NO_CUT();
+        const kit: PartKit = { ...this.kit, uniforms: { ...this.shared, uCut: cut, uCutTone: { value: new THREE.Vector4(...INSIDE.wheel, 0) } }, defines: this.cut ? { BAKED: 1, CUT: 1 } : { BAKED: 1 } };
+        const g = buildWheel({ ...s[axle], detail: this.o.detail }, this.shared, this.cap, kit);
         g.matrixAutoUpdate = false;
         spinRim(g, axle === "front" ? 0.18 : -0.34);
         const parts: THREE.Mesh[] = [];
@@ -325,10 +468,11 @@ export class CarStage {
           const pm = this.rig.pointMaterial(at);
           const pts = turning(new THREE.Points(pg, pm), pm);
           m.add(pts);
+          m.userData.cut = light;
           at += pg.getAttribute("position").count;
         }
         this.scene.add(g);
-        units.push({ axle, side, group: g });
+        units.push({ axle, side, group: g, cut, light, caps: null, capKey: "", line: { uN: { value: new THREE.Vector3() }, uPx: this.line.uPx } });
       }
     const set: WheelSet = { key, units, from, count: at - from };
     this.role(set, false, true);
@@ -373,6 +517,7 @@ export class CarStage {
         u.group.matrixWorldNeedsUpdate = true;
       }
     this.body.matrixWorldNeedsUpdate = true;
+    if (this.cut || this.lightCut) this.placeCut();
   }
 
   /** Mitte der Radanlagefläche. */
@@ -381,6 +526,12 @@ export class CarStage {
     const edge = Math.abs(this.archTop(axle).y);
     const lateral = axle === "front" ? s.fenderFront : s.fenderRear;
     return new THREE.Vector3(this.model.arch[axle].mitte[0], sign(side) * (edge - lateral), s[axle].staticRadius);
+  }
+
+  /** Punkt aus der Radhaus-Rechnung (x nach vorn, y nach außen ab Radanlagefläche, z ab Radmitte) in der Welt. */
+  fromHub(axle: Axle, side: Side, v: readonly [number, number, number]): THREE.Vector3 {
+    const h = this.hub(axle, side);
+    return new THREE.Vector3(h.x + v[0], h.y + sign(side) * v[1], h.z + v[2]);
   }
 
   /** Radmitte in der Ebene des Felgenhorns außen. */
@@ -439,6 +590,7 @@ export class CarStage {
     c.projectionMatrix.copy(this.projection);
     c.projectionMatrixInverse.copy(this.projection).invert();
     c.layers.set(LAYER.view);
+    this.line.uPx.value.set((2 * Math.tan((v.fov * Math.PI) / 360)) / this.height, 0.55 * this.pixel);
     this.shared.uEye.value.copy(c.position);
     (this.back.material.uniforms.uUnproject!.value as THREE.Matrix4).copy(c.matrixWorld).multiply(c.projectionMatrixInverse);
   }
@@ -487,6 +639,7 @@ export class CarStage {
       this.wheels = this.next;
       this.next = null;
       this.role(this.wheels, true, true);
+      if (this.cut) this.placeCut(false);
     }
   }
 
@@ -505,7 +658,10 @@ export class CarStage {
   frame(moving = false, target: THREE.WebGLRenderTarget | null = null): boolean {
     if (!this.state) return false;
     const { gl } = this;
-    if (this.relight) this.startLight();
+    if (this.relight) {
+      this.rig.open = !!this.lightCut;
+      this.startLight();
+    }
     let lit = false;
     if (this.work && this.work.step < this.o.steps) {
       this.rig.step(this.scene, this.work);
@@ -526,7 +682,7 @@ export class CarStage {
       this.scene.updateMatrixWorld();
       this.hdr.viewport.set(0, 0, w, h);
       gl.setRenderTarget(this.hdr);
-      gl.clear(true, true, false);
+      gl.clear(true, true, true);
       gl.render(this.scene, this.cam);
       this.hdr.viewport.set(0, 0, this.width, this.height);
       this.lowRes = this.drawn = true;
@@ -537,7 +693,7 @@ export class CarStage {
       this.aim(n ? halton(n, 2) - 0.5 : 0, n ? halton(n, 3) - 0.5 : 0);
       this.scene.updateMatrixWorld();
       gl.setRenderTarget(this.hdr);
-      gl.clear(true, true, false);
+      gl.clear(true, true, true);
       gl.render(this.scene, this.cam);
       this.mix.mat.uniforms.uCol!.value = this.hdr.texture;
       this.mix.mat.blendAlpha = 1 / (n + 1);
@@ -560,6 +716,7 @@ export class CarStage {
     this.drop(this.next);
     for (const s of new Set([this.shown, this.work, this.spare])) s?.dispose();
     this.rig.dispose();
+    this.section.dispose();
     this.hdr.dispose();
     this.acc.dispose();
     this.env.dispose();
