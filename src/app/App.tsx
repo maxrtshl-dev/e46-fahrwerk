@@ -16,6 +16,7 @@ import type { TechView } from "../ui/Technik";
 import { computeAll, useComputed } from "./compute";
 import { camber, stageState, type AxleKey } from "./stageState";
 import { baseData, initialSetup, useData, useSetup } from "./store";
+import { saveFile } from "./saveFile";
 import { findings, headline } from "./verdict";
 
 const Technik = lazy(() => import("../ui/Technik"));
@@ -110,21 +111,7 @@ export function App() {
   const save = async () => {
     setMenu(null);
     const blob = await stage.current?.picture();
-    if (!blob) return;
-    const file = new File([blob], "e46.jpg", { type: "image/jpeg" });
-    if (navigator.canShare?.({ files: [file] })) {
-      try {
-        await navigator.share({ files: [file] });
-        return;
-      } catch (e) {
-        if ((e as Error).name === "AbortError") return;
-      }
-    }
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "e46.jpg";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    if (blob) await saveFile(blob, "e46.jpg");
   };
 
   const panel = (
