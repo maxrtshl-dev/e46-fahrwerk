@@ -21,6 +21,8 @@ export interface Recess {
   depth: (x: number, y: number, r: number) => number;
   /** Breite der Wand in der Draufsicht. */
   wall: number;
+  /** Eigene Wiederholung, z. B. fünf Schrauben bei sechs Speichen (nur wenn repeat = 1). */
+  repeat?: number;
 }
 
 export interface Wall {
@@ -48,6 +50,8 @@ export interface FaceSpec {
   wall: Wall;
   /** Wölbung der Speichen quer: Höhe in mm und Auslauf in mm ab Kante. */
   crown?: { height: number; reach: number };
+  /** Zusätzliche Form auf der Sichtfläche (+ = tiefer), z. B. Rücken oder Fase. */
+  relief?: (x: number, y: number, r: number) => number;
   /** Außenrand der Fläche; dahinter übernimmt das Felgenbett. */
   outer: number;
   /** Innenrand (Nabenbohrung). */
@@ -74,6 +78,13 @@ export const edgeReach = (w: Wall) => {
   return w.round * Math.sin(phi) + (w.depth - w.round * (1 - Math.cos(phi))) / w.steep;
 };
 
+/** Drehungen einer n-fachen Wiederholung als [cos, sin]. */
+const turnsOf = (n: number) =>
+  Array.from({ length: n }, (_, i) => {
+    const a = (Math.PI * 2 * i) / n;
+    return [Math.cos(a), Math.sin(a)] as const;
+  });
+
 export function faceDepth(spec: FaceSpec): (x: number, y: number) => number {
   const base = monotone(spec.profile);
   // gleiche Wände teilen sich ein Abstandsfeld
@@ -90,15 +101,11 @@ export function faceDepth(spec: FaceSpec): (x: number, y: number) => number {
   }));
   const rec = (spec.recesses ?? []).map((q) => {
     const c = q.line.reduce((a, p) => [a[0] + p[0] / q.line.length, a[1] + p[1] / q.line.length] as const, [0, 0] as Pt);
-    return { ...q, c, reach: Math.max(...q.line.map((p) => Math.hypot(p[0] - c[0], p[1] - c[1]))), f: new DistanceField([{ p: q.line, closed: true }], q.wall + 2) };
-  });
-  const turns = Array.from({ length: spec.repeat }, (_, i) => {
-    const a = (Math.PI * 2 * i) / spec.repeat;
-    return [Math.cos(a), Math.sin(a)] as const;
+    return { ...q, c, turns: turnsOf(q.repeat ?? spec.repeat), reach: Math.max(...q.line.map((p) => Math.hypot(p[0] - c[0], p[1] - c[1]))), f: new DistanceField([{ p: q.line, closed: true }], q.wall + 2) };
   });
   return (x, y) => {
     const r = Math.hypot(x, y);
-    let z = base(r);
+    let z = base(r) + (spec.relief?.(x, y, r) ?? 0);
     for (const e of edges) {
       const d = e.f.at(x, y);
       z += edgeDrop(d, e.w);
@@ -108,7 +115,7 @@ export function faceDepth(spec: FaceSpec): (x: number, y: number) => number {
       }
     }
     for (const q of rec)
-      for (const [c, s] of turns) {
+      for (const [c, s] of q.turns) {
         // Punkt in den Grundsektor drehen, in dem Kontur und Boden beschrieben sind
         const u = x * c - y * s;
         const v = x * s + y * c;
@@ -223,7 +230,7 @@ export function faceMesh(spec: FaceSpec): Mesh {
     const n0 = resample(q.line, fine * 0.8, true);
     const l = area(n0) < 0 ? n0.reverse() : n0;
     const list = [0.5, 0.03, -0.1, -0.22, -0.4, -0.6, -0.78, -0.9, -1].map((t) => (t === 0.5 ? 0.5 : t * q.wall)).concat(1.7, -q.wall - 0.6, -q.wall - 1.9);
-    for (const p of replicate([l], spec.repeat)) {
+    for (const p of replicate([l], q.repeat ?? spec.repeat)) {
       tag++;
       for (const d of list) rings.push({ p: parallel(p, d), gap: fine * 0.55, exact: false, recess: true, tag });
     }
@@ -386,6 +393,19 @@ export interface RimSpec {
   J: number;
   /** Übergang Lippe → Bett. `step`: Absatz hinter der Lippe, `flush`: Speichen laufen bis zur Lippe. */
   lip: "step" | "flush" | "deep";
+  /** Nur `deep`: Tiefe der Lippe bis zum Stern, mm. */
+  lipDepth?: number;
+}
+
+/** Gewölbte Lippe mit Schulter, dahinter der Absatz zum Stern in Tiefe d. */
+function deepLip(d: number): [number, number][] {
+  const D = Math.max(9, d);
+  const wall = Math.max(0, D - 12);
+  return [
+    [0, 0.4], [-0.3, -1.4], [-1.3, -2.9], [-2.9, -3.6], [-4.8, -3.3], [-6.4, -2], [-7.4, 0.4], [-7.9, 4],
+    ...(wall > 4 ? ([[-8.3 - wall * 0.012, 4 + wall * 0.5], [-8.7 - wall * 0.03, 4 + wall]] as [number, number][]) : []),
+    [-10.2 - wall * 0.03, D - 3.4], [-13.5 - wall * 0.03, D], [-19, D + 1.4], [-25, D + 2.4], [-31, D + 6], [-36, D + 14], [-39, D + 24],
+  ];
 }
 
 /** Halbschnitt des Betts, Sichtseite, vom Hornscheitel nach innen. Radius relativ zur Hornkante. */
@@ -403,10 +423,7 @@ export function rimProfile(s: RimSpec): ProfilePoint[] {
       [0, 0.4], [-0.3, -1.2], [-1.2, -2.6], [-2.6, -3.3], [-4.6, -3.4], [-7, -2.7], [-9, -1.2], [-11, 2], [-12.6, 6.5],
       [-14, 13], [-16, 21], [-19, 30], [-23, 38], [-27, 45],
     ],
-    deep: [
-      [0, 0.4], [-0.3, -1.4], [-1.3, -2.9], [-2.9, -3.6], [-4.8, -3.3], [-6.4, -2], [-7.4, 0.4], [-7.9, 4], [-8.4, 14],
-      [-9.4, 28], [-11, 38], [-15, 46], [-22, 52], [-29, 58],
-    ],
+    deep: deepLip(s.lipDepth ?? 30),
   };
   const tail: [number, number][] = [
     [-34.5, 58], [-38.6, 66], [-40.6, 76], [-41, 88], [-40, 102], [-36.4, 114], [-31.4, 124], [-28, 134], [-26, w - 34], [-25, w - 16], [-22, w - 8], [-17.4, w - 1], [-8, w + 3], [0, w],
@@ -454,7 +471,7 @@ export interface RimMeshes {
 export function rimMeshes(s: RimSpec, segments = 180): RimMeshes {
   const prof = refine(rimProfile(s), 4);
   const R = flangeRadius(s.inch);
-  const cut = prof.findIndex((p) => p.r < R - (s.lip === "deep" ? 12 : s.lip === "flush" ? 11 : 20.8));
+  const cut = prof.findIndex((p) => p.r < R - (s.lip === "deep" ? 18.5 : s.lip === "flush" ? 11 : 20.8));
   const behind: ProfilePoint[] = [
     { r: R - 17, z: -FLANGE_TOP - 0.5 },
     { r: R - 9, z: -FLANGE_TOP },
@@ -484,6 +501,11 @@ export function boltMesh(): Mesh {
   }
   b.add(revolve([{ r: 6, z: -2 }, { r: 12.4, z: 1.5 }, { r: 12.4, z: 3 }, { r: 9, z: 3.2 }], 28));
   return b.build();
+}
+
+/** Kleine Vielzahnschraube der Felgenverschraubung, Ursprung auf der Fläche. */
+export function studMesh(): Mesh {
+  return revolve(refine([{ r: 4.6, z: -1 }, { r: 4.6, z: 0.6 }, { r: 3.6, z: 1 }, { r: 3.4, z: 4.2 }, { r: 2.9, z: 5 }, { r: 1.7, z: 5 }, { r: 1.5, z: 3.4 }, { r: 0.01, z: 3.2 }], 1), 12);
 }
 
 /** Gummiventil: Fuß in der Bohrung, Schaft, Kappe. Ursprung am Sitz, z zeigt aus der Felge heraus. */

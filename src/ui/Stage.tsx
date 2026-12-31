@@ -30,6 +30,9 @@ export interface StageHandle {
   picture: () => Promise<Blob | null>;
 }
 
+/** ?leicht: weniger Lichtproben, für sehr schwache Geräte und automatische Tests. */
+const LIGHT = new URLSearchParams(window.location.search).has("leicht");
+
 const ease = (t: number) => 1 - Math.pow(1 - t, 4);
 
 interface Props {
@@ -201,7 +204,7 @@ export const Stage = forwardRef<StageHandle, Props>(function Stage({
       const [plate, body, cap] = await Promise.all([loadPhotoTexture(pack.plateUrl), loadPhotoTexture(pack.bodyUrl), pack.capUrl ? loadPhotoTexture(pack.capUrl).catch(() => null) : null]);
       if (off || !gl.current) return;
       stage.current?.dispose();
-      stage.current = new PhotoStage(gl.current, pack.info, pack.reference, plate, body);
+      stage.current = new PhotoStage(gl.current, pack.info, pack.reference, plate, body, LIGHT ? { lights: 8, shadow: 512, showAfter: 1 } : {});
       if (cap) stage.current.setCap(cap);
       view.current = null;
       setReady(true);

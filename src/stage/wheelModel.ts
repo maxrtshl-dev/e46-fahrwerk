@@ -1,7 +1,7 @@
 // Rad für die Bühne: Netze aus src/shape, Materialien, Lage am Fahrzeug.
 import * as THREE from "three";
-import { boltMesh, capMesh, discMesh, faceMesh, FLANGE_TOP, rimMeshes, valveMesh } from "../shape/wheelShape";
-import { DESIGNS, fitDesign } from "../shape/wheelDesigns";
+import { boltMesh, capMesh, discMesh, faceMesh, FLANGE_TOP, rimMeshes, studMesh, valveMesh } from "../shape/wheelShape";
+import { fitDesign, wheelDesign } from "../shape/wheelDesigns";
 import { merge, turned, type Mesh } from "../shape/mesh";
 import { flangeRadius } from "../shape/rimNorm";
 import { section, tireMeshes, tireShape, type TireSpec } from "../shape/tireShape";
@@ -86,7 +86,7 @@ const CAST = paint([0.2, 0.195, 0.185], 0.3, 0.7, 0, 0);
 const CAP = paint([0.02, 0.02, 0.022], 0, 0.3, 0.9, 0, 0.06);
 const CHROME = paint([0.7, 0.7, 0.71], 1, 0.22, 0, 0);
 
-const rimCache = new Map<string, { face: Mesh; lip: Mesh; barrel: Mesh; back: Mesh; cap: number; bolt: number }>();
+const rimCache = new Map<string, { face: Mesh; lip: Mesh; barrel: Mesh; back: Mesh; cap: number; bolt: number; lipDepth: number }>();
 const tireCache = new Map<string, { outer: Mesh; tread: Mesh; inner: Mesh; arc: number; radius: number; treadHalf: number }>();
 const remember = <T,>(c: Map<string, T>, k: string, make: () => T, max = 10): T => {
   let v = c.get(k);
@@ -139,13 +139,13 @@ function caliper(radius: number, deg: number): Mesh {
  * Bremse bleibt am Fahrzeug, Felge und Reifen wandern mit Einpresstiefe und Platte.
  */
 export function buildWheel(s: WheelSpec, u: LightUniforms, capTexture?: THREE.Texture | null): THREE.Group {
-  const design = DESIGNS[s.design] ?? DESIGNS.styling68!;
+  const design = wheelDesign(s.design);
   const { rimInch: inch, rimJ: J } = s.tire;
   const mount = (J * 25.4) / 2 + FLANGE_TOP - s.et;
   const rim = remember(rimCache, [design.id, inch, J, mount.toFixed(1), s.detail].join("|"), () => {
     const f = fitDesign(design, inch, mount);
-    const r = rimMeshes({ inch, J, lip: design.lip }, Math.round(60 + 120 * s.detail));
-    return { face: faceMesh({ ...f.face, spacing: 4.2 / Math.max(0.35, s.detail) }), ...r, cap: f.cap, bolt: f.bolt };
+    const r = rimMeshes({ inch, J, lip: design.lip, lipDepth: f.lipDepth }, Math.round(60 + 120 * s.detail));
+    return { face: faceMesh({ ...f.face, spacing: 4.2 / Math.max(0.35, s.detail) }), ...r, cap: f.cap, bolt: f.bolt, lipDepth: f.lipDepth };
   });
   const tire = remember(tireCache, JSON.stringify([s.tire, s.staticRadius, s.camberDeg.toFixed(1), s.detail]), () => {
     const shape = tireShape(s.tire);
@@ -182,7 +182,24 @@ export function buildWheel(s: WheelSpec, u: LightUniforms, capTexture?: THREE.Te
       return m;
     }),
   );
-  at(part(bolts, material(u, STEEL), "bolts"), out - rim.bolt);
+  if (!design.covered) at(part(bolts, material(u, STEEL), "bolts"), out - rim.bolt);
+  if (design.studs) {
+    const { count, inset } = design.studs;
+    const stud = studMesh();
+    const r0 = flangeRadius(inch) - inset;
+    const all = merge(
+      Array.from({ length: count }, (_, i) => {
+        const a = (Math.PI * 2 * (i + 0.5)) / count;
+        const m = turned(stud, i);
+        for (let k = 0; k < m.pos.length; k += 3) {
+          m.pos[k]! += r0 * Math.cos(a);
+          m.pos[k + 1]! += r0 * Math.sin(a);
+        }
+        return m;
+      }),
+    );
+    at(part(all, material(u, CHROME), "studs"), out - rim.lipDepth);
+  }
   if (design.valve !== undefined && design.lip === "step") {
     const v = part(valveMesh(), material(u, RUBBER), "valve");
     const a = ((90 - design.valve) * Math.PI) / 180;

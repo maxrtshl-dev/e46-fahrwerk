@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Mesh } from "./mesh";
-import { DESIGNS, fitDesign } from "./wheelDesigns";
+import { area } from "./curve";
+import { designIds, fitDesign, wheelDesign } from "./wheelDesigns";
 import { edgeDrop, edgeReach, faceMesh, FLANGE_TOP, rimMeshes } from "./wheelShape";
 import { flangeRadius } from "./rimNorm";
 import { windingAgrees } from "./tireShape.test";
@@ -42,7 +43,7 @@ describe("Fensterkante", () => {
 });
 
 describe("Styling 68", () => {
-  const d = DESIGNS.styling68!;
+  const d = wheelDesign("styling68");
   const m = faceMesh(fitDesign(d, 17, d.mountDepth).face);
 
   it("hat fünf gleiche Sektoren mit Durchbrüchen", () => {
@@ -90,5 +91,25 @@ describe("Felgenbett", () => {
       expect(bounds(r.lip).r).toBeCloseTo(flangeRadius(17), 1);
       expect(windingAgrees(r.lip)).toBeGreaterThan(0.95);
     }
+  });
+});
+
+describe("Alle Felgendesigns", () => {
+  it.each(designIds())("%s: Fenster geschlossen, Nabe und Horn frei, Lochkreis fünffach", (id) => {
+    const d = wheelDesign(id);
+    // Fenster müssen einen guten Teil der Fläche ausmachen – fehlt eins, fällt es hier auf
+    const open = d.face.openings.reduce((a, o) => a + Math.abs(area(o.line)), 0) * d.face.repeat;
+    expect(open / (Math.PI * d.face.outer ** 2)).toBeGreaterThan(0.24);
+    for (const o of d.face.openings)
+      for (const [x, y] of o.line) {
+        const r = Math.hypot(x, y);
+        expect(r).toBeLessThan(d.face.outer + 20);
+        expect(r).toBeGreaterThan(50);
+      }
+    const holes = (d.face.recesses ?? []).filter((q) => (q.repeat ?? d.face.repeat) !== 5);
+    expect(holes).toHaveLength(0);
+    // auf andere Größe und Tiefe gebracht bleibt das Tiefenprofil endlich und stetig
+    const f = fitDesign(d, 19, 80);
+    for (const [r, z] of f.face.profile) expect(Number.isFinite(r + z)).toBe(true);
   });
 });

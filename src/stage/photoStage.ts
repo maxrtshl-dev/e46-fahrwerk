@@ -458,7 +458,7 @@ export class PhotoStage {
       const l = this.layers[a];
       if (!l.wheel || l.shot.done) continue;
       l.shot.step();
-      if (l.shot.frame >= (l.ready ? need : 1)) this.show(l);
+      if (l.shot.done || l.shot.frame >= (l.ready ? need : 1)) this.show(l);
       this.dirty = true;
     }
     if (this.dirty) {

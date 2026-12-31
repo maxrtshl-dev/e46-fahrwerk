@@ -1,5 +1,5 @@
 // Felgen: Design, Maße, Herkunft. Maße nur mit Quelle; wo keine steht, bleiben die eigenen.
-import { DESIGNS } from "../shape/wheelDesigns";
+import { hasDesign } from "../shape/wheelDesigns";
 
 export interface RimDims {
   J: number;
@@ -30,5 +30,5 @@ const LIST: WheelEntry[] = [
   },
 ];
 
-export const WHEELS: WheelEntry[] = LIST.filter((w) => DESIGNS[w.id]);
+export const WHEELS: WheelEntry[] = LIST.filter((w) => hasDesign(w.id));
 export const wheelById = (id: string): WheelEntry | null => WHEELS.find((w) => w.id === id) ?? null;

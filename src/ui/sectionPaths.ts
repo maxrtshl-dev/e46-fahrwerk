@@ -1,6 +1,6 @@
 // Schnittbild von Rad und Reifen als SVG-Pfade – aus denselben Formen wie das Bild im Foto.
 // Koordinaten: x = seitlich ab Felgenmitte (+ außen), y = nach unten ab Radachse.
-import { DESIGNS, fitDesign } from "../shape/wheelDesigns";
+import { fitDesign, wheelDesign } from "../shape/wheelDesigns";
 import { FLANGE_TOP, rimProfile } from "../shape/wheelShape";
 import { section, type Station, type TireShape } from "../shape/tireShape";
 
@@ -63,11 +63,11 @@ export interface RimPaths {
 }
 
 export function rimPaths(design: string, inch: number, J: number, et: number, up: 1 | -1): RimPaths {
-  const d = DESIGNS[design] ?? DESIGNS.styling68!;
+  const d = wheelDesign(design);
   const horn = (J * 25.4) / 2 + FLANGE_TOP;
   const y = (r: number) => -up * r;
-  const bed = rimProfile({ inch, J, lip: d.lip }).map((p): P => [horn + p.z, y(p.r)]);
   const f = fitDesign(d, inch, horn - et);
+  const bed = rimProfile({ inch, J, lip: d.lip, lipDepth: f.lipDepth }).map((p): P => [horn + p.z, y(p.r)]);
   const front = f.face.profile.filter((p) => p[0] <= f.face.outer).map((p): P => [horn - p[1], y(p[0])]);
   const n = front.length;
   const back = front.map(([x, yy], i): P => {
