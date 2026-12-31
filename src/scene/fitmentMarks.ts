@@ -5,6 +5,7 @@
 import * as THREE from "three";
 import type { Computed } from "../app/compute";
 import type { Setup } from "../app/store";
+import { isApprox } from "../core/data";
 import { outerShoulderTop } from "../core/fitment";
 import { VIS } from "./geometry";
 import type { BodyModel } from "./e46Body";
@@ -16,6 +17,7 @@ export interface WheelMark {
   archR: number;
   /** Lage der Kante seitlich (y, links). */
   lipY: number;
+  /** Selbst gemessen; sonst geschätzt (aus Fotos oder Haut des Modells). */
   lipMeasured: boolean;
   tireTop: THREE.Vector3;
   lipTop: THREE.Vector3;
@@ -40,7 +42,7 @@ export function fitmentMarks(c: Computed, s: Setup, m: BodyModel): WheelMark[] {
       wc: axle?.left.wheelCenter,
       camber: axle?.left.camberBodyDeg ?? 0,
       etRef: ref.front.et ?? s.wheels.front.et,
-      lateral: d.fitment.fenderLateralFront.value,
+      lateral: d.fitment.fenderLateralFront,
       fit: c.fitFront,
     },
     {
@@ -51,7 +53,7 @@ export function fitmentMarks(c: Computed, s: Setup, m: BodyModel): WheelMark[] {
       wc: c.rear?.left.wheelCenter,
       camber: c.rear?.left.camberBodyDeg ?? 0,
       etRef: ref.rear.et ?? s.wheels.rear.et,
-      lateral: d.fitment.fenderLateralRear.value,
+      lateral: d.fitment.fenderLateralRear,
       fit: c.fitRear,
     },
   ];
@@ -60,8 +62,8 @@ export function fitmentMarks(c: Computed, s: Setup, m: BodyModel): WheelMark[] {
     if (!w.wc || !geo) continue;
     const hubFaceY = w.wc.y + w.etRef; // Radanlagefläche, fest am Radträger
     const lipTopZ = w.zc + w.archR;
-    const lipMeasured = w.lateral !== null;
-    const lipY = lipMeasured ? hubFaceY + w.lateral! : m.sideY(w.x, lipTopZ - 20) - VIS.lipRadius;
+    const lipMeasured = w.lateral.value !== null && !isApprox(w.lateral.confidence);
+    const lipY = w.lateral.value !== null ? hubFaceY + w.lateral.value : m.sideY(w.x, lipTopZ - 20) - VIS.lipRadius;
     const r = geo.tireRadius;
     const sh = outerShoulderTop(geo, w.camber, w.camber).max;
     const tireTop = new THREE.Vector3(w.x, hubFaceY + (geo.shoulder.inner + geo.shoulder.outer) / 2, w.wc.z + r);

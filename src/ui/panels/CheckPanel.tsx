@@ -74,8 +74,8 @@ export function CheckPanel({ d, c, state, ghost, onTech }: { d: E46Data; c: Comp
               { value: "rear", label: "Hinten" },
             ]}
           />
-          <AxleSection wheel={state[axle]} ghost={ghost?.[axle]} height={axle === "front" ? state.heightFront : state.heightRear} edge={e.value} edgeKnown={e.known} crop="top" />
-          <p className="foot">{e.known ? "Radlaufkante nach deiner Messung." : "Die Lage der Radlaufkante ist nur geschätzt, darum gestrichelt. Unter „Platz im Radhaus“ kannst du dein Maß eintragen."}</p>
+          <AxleSection wheel={state[axle]} ghost={ghost?.[axle]} height={axle === "front" ? state.heightFront : state.heightRear} edge={e?.value ?? null} edgeKnown={e?.known ?? false} crop="top" />
+          <p className="foot">{e?.known ? "Radlaufkante nach deiner Messung." : `Die Radlaufkante ist aus deinen Fotos berechnet, auf rund ±${de(e?.tolerance ?? 7)} mm genau, darum gestrichelt. Unter „Platz im Radhaus“ kannst du dein Maß eintragen.`}</p>
         </section>
       )}
       <button type="button" className="big-button" onClick={onTech}>

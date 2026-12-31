@@ -9,6 +9,8 @@ export interface Val {
   source: string;
   confidence: Confidence;
   note?: string;
+  /** Unsicherheit ± in derselben Einheit, solange nicht gemessen. */
+  tolerance?: number;
 }
 
 export interface PointVal {

@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FINISHES } from "../stage/finishes";
+import { listPhotos, type PhotoEntry } from "../stage/pack";
 import { wheelById } from "../db/wheels";
 import { Stage, type Focus, type StageHandle, type Tag } from "../ui/Stage";
 import { de, Dot } from "../ui/kit/controls";
@@ -58,7 +59,11 @@ export function App() {
   const [tireAxle, setTireAxle] = useState<AxleKey>("front");
   const [menu, setMenu] = useState<"ansicht" | "mehr" | null>(null);
   const [tech, setTech] = useState<TechView | null>(null);
-  const [noPhoto, setNoPhoto] = useState(false);
+  const [broken, setBroken] = useState(false);
+  const [photos, setPhotos] = useState<PhotoEntry[] | null>(null);
+  useEffect(() => void listPhotos().then(setPhotos), []);
+  const noPhoto = broken || photos?.length === 0;
+  const photo = photos && (photos.find((p) => p.id === s.photo) ?? photos[0])?.id;
   const stage = useRef<StageHandle>(null);
   const [height, setHeight] = useState(window.innerHeight);
   useEffect(() => {
@@ -105,7 +110,7 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [s, c, shown, list]);
 
-  const onMissing = useCallback(() => setNoPhoto(true), []);
+  const onMissing = useCallback(() => setBroken(true), []);
   const closeMenu = useCallback(() => setMenu(null), []);
 
   const save = async () => {
@@ -117,7 +122,7 @@ export function App() {
   const panel = (
     <>
       {shown === "hoehe" && <HeightPanel d={d} c={c} onLive={setLive} />}
-      {shown === "felge" && <WheelPanel d={d} />}
+      {shown === "felge" && <WheelPanel d={d} c={c} />}
       {shown === "reifen" && (
         <TirePanel
           state={state}
@@ -140,13 +145,22 @@ export function App() {
   return (
     <div className={wide ? "app is-wide" : "app"}>
       <h1 className="sr-only">E46 Fahrwerk</h1>
-      <Stage ref={stage} photo="seite" reference={reference} state={state} live={live} focus={focus} insets={insets} tags={tags} dims={dims && shown === "hoehe"} onFocus={setFocus} onMissing={onMissing} />
+      <Stage ref={stage} photo={photo ?? null} reference={reference} state={state} live={live} focus={focus} insets={insets} tags={tags} dims={dims && shown === "hoehe"} onFocus={setFocus} onMissing={onMissing} />
       {noPhoto && (
         <div className="no-photo">
           <p>Hier steht dein E46, sobald ein Fotopaket geladen ist.</p>
         </div>
       )}
       <div className="shade-top" />
+      {photos && photos.length > 1 && !(large && !wide) && (
+        <div className="views" role="group" aria-label="Ansicht wählen" style={{ bottom: insets.bottom + (wide ? -16 : 12) }}>
+          {photos.map((p) => (
+            <button key={p.id} type="button" aria-pressed={p.id === photo} aria-label={p.title} title={p.title} onClick={() => s.setPhoto(p.id)}>
+              <img src={p.thumbUrl} alt="" draggable={false} />
+            </button>
+          ))}
+        </div>
+      )}
 
       <header className="top">
         <button type="button" className="verdict" onClick={() => open("pruefen")} aria-label={`Ergebnis: ${head.title}`}>

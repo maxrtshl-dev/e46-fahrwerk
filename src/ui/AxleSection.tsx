@@ -31,8 +31,8 @@ export function AxleSection({
   ghost?: StageWheel | null;
   /** Radmitte → Radlaufkante. */
   height: number;
-  /** Radlaufkante seitlich ab Radanlagefläche. */
-  edge: number;
+  /** Radlaufkante seitlich ab Radanlagefläche; null = unbekannt. */
+  edge: number | null;
   edgeKnown: boolean;
   crop?: "full" | "top";
 }) {
@@ -46,7 +46,7 @@ export function AxleSection({
   const R = wheel.staticRadius;
   const top = Math.max(height + 96, 400);
   const bottom = crop === "full" ? R + 16 : 40;
-  const [x0, x1] = [-250, Math.max(150, edge + 66)];
+  const [x0, x1] = [-250, Math.max(150, (edge ?? 84) + 66)];
   // negativer Sturz: oben nach innen (links)
   const turn = `rotate(${wheel.camberDeg.toFixed(2)})`;
   return (
@@ -92,9 +92,11 @@ export function AxleSection({
           </g>
         )}
       </g>
-      <g className={edgeKnown ? "sec-body" : "sec-body is-guess"} transform={`translate(${edge} ${-height})`}>
-        <path d="M-15 -3.5C-9 0 -3 0.500 0 0C3.500 -0.600 4 -4 5 -9C9 -30 13 -48 15 -70C16 -80 15.500 -88 15 -110" />
-      </g>
+      {edge !== null && (
+        <g className={edgeKnown ? "sec-body" : "sec-body is-guess"} transform={`translate(${edge} ${-height})`}>
+          <path d="M-15 -3.5C-9 0 -3 0.500 0 0C3.500 -0.600 4 -4 5 -9C9 -30 13 -48 15 -70C16 -80 15.500 -88 15 -110" />
+        </g>
+      )}
       <line className="sec-road" x1={x0} x2={x1} y1={R} y2={R} />
     </svg>
   );

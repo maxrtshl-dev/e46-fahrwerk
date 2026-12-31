@@ -24,6 +24,8 @@ export interface Clearance {
   value: number | null;
   status: Ampel;
   note: string;
+  /** Unsicherheit ± in mm, wenn ein geschätztes Maß eingeht. */
+  tolerance?: number;
 }
 
 export function ampel(gap: number | null): Ampel {
@@ -31,6 +33,17 @@ export function ampel(gap: number | null): Ampel {
   if (gap < CLEARANCE_RED_BELOW) return "rot";
   if (gap <= CLEARANCE_GREEN_ABOVE) return "gelb";
   return "gruen";
+}
+
+/**
+ * Ampel für ein geschätztes Maß: Rot und Grün nur, wenn sie im ganzen Bereich ±tol gelten.
+ * Dazwischen bleibt das Ergebnis offen – gelb, wenn es eher streift.
+ */
+export function ampelWithin(gap: number, tol: number): Ampel {
+  if (tol <= 0) return ampel(gap);
+  if (ampel(gap + tol) === "rot") return "rot";
+  if (ampel(gap - tol) === "gruen") return "gruen";
+  return ampel(gap) === "rot" ? "gelb" : "unbekannt";
 }
 
 export interface WheelGeometry {
@@ -57,6 +70,8 @@ export interface FitmentInput {
   wheel: WheelGeometry;
   load: LoadCase;
   fenderLateral: number | null;
+  /** Unsicherheit der Kante ± in mm; 0 oder leer = gemessen. */
+  fenderTolerance?: number;
   /** VA: Radanlagefläche → Federbein (gegen Felgenhorn). HA: → Dämpfer/Lenker. */
   innerA: number | null;
   /** VA: Radanlagefläche → Federteller (gegen Reifenschulter). HA: ungenutzt. */
@@ -79,11 +94,12 @@ export function checkFitment(f: FitmentInput): Clearance[] {
   const sh = outerShoulderTop(w, load.camberMin, load.camberMax);
   // ungünstigster Sturz = am wenigsten negativ
   const lateral = f.fenderLateral === null ? null : f.fenderLateral - sh.max;
+  const tol = f.fenderTolerance ?? 0;
 
   let topStatus = ampel(top);
   let topNote = "senkrecht Lauffläche → Radlaufkante";
   if (top < CLEARANCE_RED_BELOW) {
-    if (lateral !== null && lateral >= CLEARANCE_RED_BELOW) {
+    if (lateral !== null && lateral + tol >= CLEARANCE_RED_BELOW) {
       // Schulter liegt innerhalb der Kante: der Reifen taucht ins Radhaus ein
       topStatus = "gelb";
       topNote =
@@ -111,8 +127,9 @@ export function checkFitment(f: FitmentInput): Clearance[] {
       id: "aussen",
       label: "Radlauf außen",
       value: lateral,
-      status: ampel(lateral),
+      status: ampelWithin(lateral, tol),
       note: lateral < 0 ? "Schulter steht über die Kante hinaus" : "seitlich Schulter → Kante, ungünstigster Sturz",
+      ...(tol > 0 && { tolerance: tol }),
     });
   }
 

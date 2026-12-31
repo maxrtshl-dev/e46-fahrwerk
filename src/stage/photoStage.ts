@@ -11,6 +11,8 @@ export const AXLES: Axle[] = ["front", "rear"];
 
 export interface PhotoInfo extends PhotoCalibration {
   id: string;
+  /** Name der Ansicht, z. B. „Seite“. */
+  title?: string;
   /** Lage der Karosserie-Ebene im Foto: x, y, Breite, Höhe. */
   bodyBox: [number, number, number, number];
   /** Radlaufkante um die Radmitte des Fotos: [Winkel ab vorn, Radius mm]. */
@@ -50,7 +52,7 @@ export interface PhotoView {
 
 const WHEELBASE = (i: PhotoInfo) => i.front.center[0] - i.rear.center[0];
 /** Außenfläche des Wagens am Radlauf, mm neben der Fahrzeugmitte. */
-const FENDER = 868;
+export const FENDER = 868;
 const PITCH_AXIS = 600;
 
 /** Grobe Hülle des Coupés als zwei konvexe Körper (Rumpf und Kabine), Ebenen a·x + b·|y| + c·z ≤ d.

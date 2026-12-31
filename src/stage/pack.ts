@@ -13,7 +13,14 @@ export interface PhotoPack {
 /** Inhalt einer Paketdatei (.json): Bilder als Data-URL. */
 export interface PackFile {
   format: "e46-foto";
-  photos: { info: PhotoInfo & { reference: PhotoReference }; plate: string; body: string; cap?: string }[];
+  photos: { info: PhotoInfo & { reference: PhotoReference }; plate: string; body: string; cap?: string; thumb?: string }[];
+}
+
+/** Eintrag für die Auswahl der Ansicht. */
+export interface PhotoEntry {
+  id: string;
+  title: string;
+  thumbUrl: string;
 }
 
 const DB = "e46-foto";
@@ -79,3 +86,17 @@ export function loadPack(id: string): Promise<PhotoPack | null> {
 }
 
 export const forgetPacks = () => cache.clear();
+
+/** Alle vorhandenen Ansichten: eigene aus dem Browser, sonst die neben der App. */
+export async function listPhotos(): Promise<PhotoEntry[]> {
+  const own = (await stored())?.photos;
+  if (own?.length) return own.map((p) => ({ id: p.info.id, title: p.info.title ?? p.info.id, thumbUrl: p.thumb ?? p.plate }));
+  try {
+    const r = await fetch("./foto/liste.json");
+    if (!r.ok || !/json/.test(r.headers.get("content-type") ?? "json")) return [];
+    const list = (await r.json()) as { id: string; title: string }[];
+    return list.map((p) => ({ ...p, thumbUrl: `./foto/${p.id}/klein.jpg` }));
+  } catch {
+    return [];
+  }
+}

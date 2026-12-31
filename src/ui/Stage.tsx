@@ -1,8 +1,8 @@
 // Die Bühne: Foto mit gerechneten Rädern, darüber Maße. Steuert Ausschnitt und Bildfolge.
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { loadPack } from "../stage/pack";
-import { AXLES, loadPhotoTexture, PhotoStage, type Axle, type PhotoView, type StageState } from "../stage/photoStage";
+import { AXLES, FENDER, loadPhotoTexture, PhotoStage, type Axle, type PhotoView, type StageState } from "../stage/photoStage";
 
 export type Focus = "auto" | "front" | "rear";
 export interface Insets {
@@ -36,7 +36,8 @@ const LIGHT = new URLSearchParams(window.location.search).has("leicht");
 const ease = (t: number) => 1 - Math.pow(1 - t, 4);
 
 interface Props {
-  photo: string;
+  /** Kennung der Ansicht; null, solange die Auswahl noch lädt. */
+  photo: string | null;
   /** Höhen auf dem Foto, falls nachgemessen; sonst gelten die aus dem Paket. */
   reference: { heightFront: number; heightRear: number } | null;
   state: StageState | null;
@@ -64,6 +65,8 @@ export const Stage = forwardRef<StageHandle, Props>(function Stage({
 }, ref) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
+  /** Standbild der alten Ansicht, das beim Wechsel ausblendet. */
+  const still = useRef<HTMLCanvasElement>(null);
   const gl = useRef<THREE.WebGLRenderer | null>(null);
   const stage = useRef<PhotoStage | null>(null);
   const raf = useRef(0);
@@ -87,7 +90,7 @@ export const Stage = forwardRef<StageHandle, Props>(function Stage({
       const c = s.wheelCenter(a);
       const ref = s.info[a].center;
       const h0 = a === "front" ? s.ref.heightFront : s.ref.heightRear;
-      out[a] = { hub: px(c), arch: px([ref[0], s.info.side * 868, ref[2] + h0], true), ground: px([c[0], c[1], 0]) };
+      out[a] = { hub: px(c), arch: px([ref[0], s.info.side * FENDER, ref[2] + h0], true), ground: px([c[0], c[1], 0]) };
     }
     setPlaced(out);
   }, []);
@@ -108,7 +111,10 @@ export const Stage = forwardRef<StageHandle, Props>(function Stage({
         if (t >= 1) move.current = null;
       }
       const more = s.frame();
-      if (s.visible) setShown(true);
+      if (s.visible) {
+        setShown(true);
+        still.current?.classList.remove("is-on");
+      }
       if (more || move.current) raf.current = requestAnimationFrame(tick);
     };
     raf.current = requestAnimationFrame(tick);
@@ -195,6 +201,7 @@ export const Stage = forwardRef<StageHandle, Props>(function Stage({
 
   // Foto laden
   useEffect(() => {
+    if (!photo) return;
     let off = false;
     setReady(false);
     void (async () => {
@@ -206,7 +213,20 @@ export const Stage = forwardRef<StageHandle, Props>(function Stage({
       }
       const [plate, body, cap] = await Promise.all([loadPhotoTexture(pack.plateUrl), loadPhotoTexture(pack.bodyUrl), pack.capUrl ? loadPhotoTexture(pack.capUrl).catch(() => null) : null]);
       if (off || !gl.current) return;
-      stage.current?.dispose();
+      const [old, el, copy] = [stage.current, canvas.current, still.current];
+      if (old && el && copy) {
+        // letztes Bild festhalten, bis die neue Ansicht steht
+        old.dirty = true;
+        old.frame();
+        copy.width = el.width;
+        copy.height = el.height;
+        copy.getContext("2d")!.drawImage(el, 0, 0);
+        copy.classList.add("is-on");
+        cancelAnimationFrame(raf.current);
+        move.current = null;
+        setPlaced(null);
+      }
+      old?.dispose();
       stage.current = new PhotoStage(gl.current, pack.info, latest.current.reference ?? pack.reference, plate, body, LIGHT ? { lights: 8, shadow: 512, showAfter: 1 } : {});
       if (cap) stage.current.setCap(cap);
       view.current = null;
@@ -270,6 +290,7 @@ export const Stage = forwardRef<StageHandle, Props>(function Stage({
   return (
     <div ref={box} className={shown ? "stage is-shown" : "stage"} onClick={hit}>
       <canvas ref={canvas} aria-label="Dein E46 im Foto mit den gewählten Rädern" role="img" />
+      <canvas ref={still} className="stage-still" aria-hidden="true" />
       {placed && shown && (
         <svg className="stage-marks" width={size[0]} height={size[1]} aria-hidden="true">
           {dims &&
@@ -291,16 +312,27 @@ export const Stage = forwardRef<StageHandle, Props>(function Stage({
           .filter((t) => focus === "auto" || focus === t.axle)
           .map((t) => {
             const p = placed[t.axle];
-            return (
-              <div key={t.axle} className="tag" style={{ transform: `translate(${p.arch[0]}px, ${p.arch[1]}px)` }}>
-                <span className="tag-in">
-                  {t.level && <i className={`dot dot-${t.level}`} />}
-                  <b>{t.text}</b>
-                  {t.sub && <small>{t.sub}</small>}
-                </span>
-              </div>
-            );
+            return <Mark key={t.axle} tag={t} x={p.arch[0]} y={p.arch[1]} min={insets.left + 10} max={size[0] - insets.right - 10} />;
           })}
     </div>
   );
 });
+
+/** Marke über dem Radlauf; rückt am Bildrand so weit herein, dass sie ganz lesbar bleibt. */
+function Mark({ tag, x, y, min, max }: { tag: Tag; x: number; y: number; min: number; max: number }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [half, setHalf] = useState(0);
+  useLayoutEffect(() => {
+    if (ref.current) setHalf(ref.current.offsetWidth / 2);
+  }, [tag.text, tag.sub, tag.level]);
+  const at = Math.min(Math.max(x, min + half), max - half);
+  return (
+    <div className="tag" style={{ transform: `translate(${at}px, ${y}px)` }}>
+      <span ref={ref} className="tag-in">
+        {tag.level && <i className={`dot dot-${tag.level}`} />}
+        <b>{tag.text}</b>
+        {tag.sub && <small>{tag.sub}</small>}
+      </span>
+    </div>
+  );
+}

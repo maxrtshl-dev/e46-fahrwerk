@@ -1,4 +1,6 @@
 import { useState } from "react";
+import type { Computed } from "../../app/compute";
+import { camber } from "../../app/stageState";
 import { useSetup } from "../../app/store";
 import type { E46Data } from "../../core/data";
 import { defaultStaticRadius, parseTireSize } from "../../core/tire";
@@ -7,6 +9,7 @@ import { norm, sizeKey, sizeLabel, sizesForRim } from "../../db/tires";
 import { SHAPE_NOTE, WHEELS, wheelById, type WheelEntry } from "../../db/wheels";
 import { FINISHES } from "../../stage/finishes";
 import { de, Group, Row, Segmented, signed, Stepper } from "../kit/controls";
+import { edgeOf, flush } from "./edge";
 
 const J = (v: number) => `${String(v).replace(".", ",")}J`;
 
@@ -23,7 +26,7 @@ export function matchTire(inch: number, widthJ: number, current: string): string
 
 const radius = (tire: string) => Math.round(defaultStaticRadius(parseTireSize(tire), TIRE_DEFLECTION_DEFAULT));
 
-export function WheelPanel({ d }: { d: E46Data }) {
+export function WheelPanel({ d, c }: { d: E46Data; c: Computed }) {
   const s = useSetup();
   const [same, setSame] = useState(false);
   const inch = parseTireSizeSafe(s.wheels.front.tire);
@@ -97,6 +100,8 @@ export function WheelPanel({ d }: { d: E46Data }) {
         const base = d.wheels.current[a];
         const out = (w.widthJ - (base.widthJ ?? 0)) * 12.7 - (w.et - (base.et ?? 0)) + w.spacer;
         const inn = (w.widthJ - (base.widthJ ?? 0)) * 12.7 + (w.et - (base.et ?? 0)) - w.spacer;
+        const e = edgeOf(d, a);
+        const gap = e && flush(e.value, w, camber(c, a) ?? 0);
         return (
           <Group key={a} title={a === "front" ? "Vorn" : "Hinten"} note={Math.abs(out) < 0.5 && Math.abs(inn) < 0.5 ? "Steht wie dein montiertes Rad." : `Gegenüber dem montierten Rad außen ${signed(out)} mm, innen ${signed(inn)} mm.`}>
             <Row title="Breite">
@@ -108,6 +113,13 @@ export function WheelPanel({ d }: { d: E46Data }) {
             <Row title="Spurplatte">
               <Stepper label="Spurplatte" value={w.spacer} step={1} min={0} max={30} onChange={(v) => setAxle(a, { spacer: v })} format={(v) => (v ? `${de(v)} mm` : "keine")} />
             </Row>
+            {e && gap !== null && (
+              <Row
+                title="Felgenhorn zum Kotflügel"
+                detail={e.known ? "oben, nach deiner Messung" : `oben, aus deinen Fotos, ±${de(e.tolerance)} mm`}
+                value={Math.abs(gap) < 1 ? "bündig" : `${e.known ? "" : "≈ "}${de(Math.abs(gap))} mm ${gap > 0 ? "innen" : "außen"}`}
+              />
+            )}
           </Group>
         );
       })}

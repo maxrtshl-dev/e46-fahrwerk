@@ -67,7 +67,7 @@ function clearance(axle: AxleKey, f: AxleFitment): Finding[] {
   // je Stelle der ungünstigste Lastfall
   const ids = f.cases[0]!.checks.map((c) => c.id);
   return ids.map((id) => {
-    const all = f.cases.map((k) => ({ load: k.load.name, c: k.checks.find((x) => x.id === id)! }));
+    const all = f.cases.map((k) => ({ id, load: k.load.name, c: k.checks.find((x) => x.id === id)! }));
     const known = all.filter((x) => x.c.value !== null);
     const w = known.length ? known.reduce((a, b) => (b.c.value! < a.c.value! ? b : a)) : all[0]!;
     const v = w.c.value;
@@ -75,7 +75,10 @@ function clearance(axle: AxleKey, f: AxleFitment): Finding[] {
     const at = NAME[axle].toLowerCase();
     if (v === null) return { id: `${id}-${axle}`, group: "freigang", level: "unbekannt", title: `${n.name} ${at}`, value: "messen", detail: n.how } satisfies Finding;
     const load = w.load === "statisch" ? "im Stand" : w.load;
-    const open = f.cases[0]!.checks.find((x) => x.id === "aussen")?.value === null;
+    const side = w.id === "aussen" ? w.c : f.cases.find((k) => k.load.name === w.load)!.checks.find((x) => x.id === "aussen");
+    const open = side?.value == null;
+    const tol = w.c.tolerance ?? 0;
+    const rough = tol ? ` Die Lage der Kante ist aus zwei Fotos berechnet, auf rund ±${tol} mm genau. Miss nach, bevor du etwas kaufst.` : "";
     if (id === "oben" && v < 0)
       return {
         id: `${id}-${axle}`,
@@ -83,12 +86,26 @@ function clearance(axle: AxleKey, f: AxleFitment): Finding[] {
         // Ohne das seitliche Maß ist offen, ob der Reifen innerhalb der Kante eintaucht oder streift
         level: open ? "gelb" : w.c.status,
         weight: open ? 0 : -v,
-        title: `Reifen taucht ${at} ${mm(-v)} ein`,
+        title: `Reifen taucht ${at} ein`,
         value: mm(v),
         detail: open
           ? `Die Lauffläche steht ${load} über der Radlaufkante. Ob das passt, entscheidet der seitliche Platz: Solange die Reifenschulter innerhalb der Kante bleibt, taucht das Rad frei ein. Dafür fehlt noch das Maß der Kotflügelkante.`
-          : `Die Lauffläche steht ${load} über der Radlaufkante. Das geht nur, solange die Reifenschulter innerhalb der Kante bleibt.`,
+          : side.value! + (side.tolerance ?? 0) < 0
+            ? `Die Lauffläche steht ${load} über der Radlaufkante, und die Reifenschulter steht seitlich über. Das streift.`
+            : `Die Lauffläche steht ${load} über der Radlaufkante. Seitlich bleiben ${side.tolerance ? "≈ " : ""}${mm(side.value!)}, damit taucht der Reifen hinter der Kante ein. Prüfe die Radhausschale.`,
       } satisfies Finding;
+    if (id === "aussen") {
+      const L = w.c.status;
+      return {
+        id: `${id}-${axle}`,
+        group: "freigang",
+        level: L,
+        weight: L === "rot" ? -v : 0,
+        title: L === "rot" ? (v < 0 ? `Reifen steht ${at} über die Kante` : `Reifen streift ${at} fast`) : L === "gelb" ? (tol ? `Reifen streift ${at} wahrscheinlich` : `${NAME[axle]} seitlich knapp`) : `${n.name} ${at}`,
+        value: `${tol ? "≈ " : ""}${mm(v)}`,
+        detail: `${load[0]!.toUpperCase()}${load.slice(1)}: seitlicher Abstand von der Reifenschulter zur Radlaufkante, gerechnet mit dem ungünstigsten Sturz.${rough}`,
+      } satisfies Finding;
+    }
     return { id: `${id}-${axle}`, group: "freigang", level: w.c.status, title: v < 0 ? `${n.name} ${at} streift` : `${n.name} ${at}`, value: mm(v), detail: `${load[0]!.toUpperCase()}${load.slice(1)}: ${w.c.note}.` } satisfies Finding;
   });
 }
@@ -153,7 +170,7 @@ export function headline(list: Finding[]): { level: Ampel; title: string; more: 
   if (first.level === "gruen") return { level: "gruen", title: "Alles passt", more: 0 };
   if (first.level === "unbekannt") {
     const n = list.filter((f) => f.level === "unbekannt").length;
-    return { level: "gelb", title: n === 1 ? "Passt, ein Maß fehlt noch" : `Passt, ${n} Maße fehlen noch`, more: 0 };
+    return { level: "gelb", title: n === 1 ? "Passt, ein Maß ist offen" : `Passt, ${n} Maße sind offen`, more: 0 };
   }
   return { level: first.level, title: first.title, more: list.filter((f) => f.level === "rot" || f.level === "gelb").length - 1 };
 }

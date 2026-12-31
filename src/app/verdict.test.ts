@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { computeAll } from "./compute";
-import { baseData, initialSetup, type Setup } from "./store";
+import { applyOverrides } from "../core/data";
+import { baseData, initialSetup, measuredVal, type Setup } from "./store";
 import { circumference, findings, headline } from "./verdict";
 import { stageState } from "./stageState";
 
@@ -21,7 +22,29 @@ describe("Ergebnis in Klartext", () => {
     const l = run({ heightFront: 371, heightRear: 337 });
     expect(get(l, "hoehe-front").level).toBe("gruen");
     expect(get(l, "federbein-front").value).toBe("messen");
-    expect(headline(l).title).toMatch(/Maße fehlen noch/);
+    expect(headline(l).title).toMatch(/Maße sind offen/);
+  });
+  it("geschätzte Kotflügelkante: ungefähr genannt, nie fälschlich grün oder rot", () => {
+    const serie = { heightFront: 371, heightRear: 337 };
+    const vorn = get(run(serie), "aussen-front");
+    expect(vorn.value).toMatch(/^≈ \d+ mm$/);
+    expect(vorn.level).toBe("unbekannt");
+    expect(vorn.detail).toContain("±7 mm");
+    // 20-mm-Platte: auch im besten Fall steht der Reifen über
+    const w = initialSetup.wheels;
+    const breit = get(run({ ...serie, wheels: { ...w, front: { ...w.front, spacer: 30 } } }), "aussen-front");
+    expect(breit.level).toBe("rot");
+    expect(breit.title).toContain("über die Kante");
+    // 25 mm mehr Einpresstiefe: auch im schlechtesten Fall frei
+    const schmal = get(run({ ...serie, wheels: { ...w, front: { ...w.front, et: 55 } } }), "aussen-front");
+    expect(schmal.level).toBe("gruen");
+  });
+  it("eigene Messung ersetzt die Schätzung ohne Unsicherheit", () => {
+    const d = applyOverrides(baseData, { "fitment.fenderLateralFront": measuredVal(baseData.fitment.fenderLateralFront, 90) });
+    const s = { ...initialSetup, heightFront: 371, heightRear: 337 };
+    const f = findings(d, s, computeAll(d, s)).find((x) => x.id === "aussen-front")!;
+    expect(f.value).toMatch(/^\d+ mm$/);
+    expect(f.level).toBe("gruen");
   });
   it("Felge zu breit für den Reifen", () => {
     const w = initialSetup.wheels;

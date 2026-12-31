@@ -407,18 +407,20 @@
   "fitment": {
     "note": "Messwerte waagerecht ab Radanlagefläche, Fahrzeug in Messhöhe (SPEC 9.5/9.6)",
     "fenderLateralFront": {
-      "value": null,
+      "value": 78,
       "unit": "mm",
-      "source": "",
-      "confidence": "Annahme",
-      "note": "Radlaufkante oben seitlich ab Radanlagefläche, + = außen – messen"
+      "source": "aus zwei Fotos berechnet 2026-12-31",
+      "confidence": "geschätzt",
+      "tolerance": 7,
+      "note": "Radlaufkante oben seitlich ab Radanlagefläche, + = außen – nachmessen"
     },
     "fenderLateralRear": {
-      "value": null,
+      "value": 85,
       "unit": "mm",
-      "source": "",
-      "confidence": "Annahme",
-      "note": "Radlaufkante oben seitlich ab Radanlagefläche, + = außen – messen"
+      "source": "aus zwei Fotos berechnet 2026-12-31",
+      "confidence": "geschätzt",
+      "tolerance": 7,
+      "note": "Radlaufkante oben seitlich ab Radanlagefläche, + = außen – nachmessen"
     },
     "innerStrutFront": {
       "value": null,

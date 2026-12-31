@@ -29,7 +29,7 @@ export function CamberPanel({ d, c, state, ghost, onLive }: { d: E46Data; c: Com
             const e = edgeOf(d, a);
             return (
               <figure key={a}>
-                <AxleSection wheel={state[a]} ghost={ghost?.[a]} height={a === "front" ? state.heightFront : state.heightRear} edge={e.value} edgeKnown={e.known} />
+                <AxleSection wheel={state[a]} ghost={ghost?.[a]} height={a === "front" ? state.heightFront : state.heightRear} edge={e?.value ?? null} edgeKnown={e?.known ?? false} />
                 <figcaption>
                   <b>{deg(v)}</b>
                   <span>{name}</span>

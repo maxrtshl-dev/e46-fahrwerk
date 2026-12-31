@@ -36,6 +36,8 @@ export interface Setup {
   /** Felgendesign und Oberfläche auf der Bühne. */
   design: string;
   finish: string;
+  /** Gewählte Fotoansicht. */
+  photo: string;
   /** Gewähltes Reifenmodell je Achse (Kennung aus db/tires), null = nach Norm. */
   tireModel: { front: string | null; rear: string | null };
   /** Eigene Werte je Pfad in e46_data.json – Messungen haben Vorrang. */
@@ -54,6 +56,7 @@ interface Store extends Setup {
   setWheel: (axle: "front" | "rear", p: Partial<WheelSetup>) => void;
   applyWheelSet: (w: WheelSet) => void;
   setTireModel: (axle: "front" | "rear", id: string | null) => void;
+  setPhoto: (id: string) => void;
   setOverride: (path: string, v: Val | null) => void;
   replaceOverrides: (o: Overrides) => void;
   toggleTodo: (i: number) => void;
@@ -91,6 +94,7 @@ export const initialSetup: Setup = {
   wheelSet: baseData.wheels.sets?.[0]?.id ?? null,
   design: "styling68",
   finish: "silber",
+  photo: "dreiviertel",
   tireModel: { front: null, rear: null },
   overrides: {},
   variants: [],
@@ -134,6 +138,7 @@ export const useSetup = create<Store>()(
         })),
       applyWheelSet: (w) => set({ wheels: { front: toSetup(w.front), rear: toSetup(w.rear) }, wheelStyle: w.style, design: w.style, finish: "silber", wheelSet: w.id, tireModel: { front: null, rear: null } }),
       setTireModel: (axle, id) => set((st) => ({ tireModel: { ...st.tireModel, [axle]: id } })),
+      setPhoto: (id) => set({ photo: id }),
       setOverride: (path, v) =>
         set((st) => {
           const next = { ...st.overrides };
