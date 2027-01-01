@@ -5,9 +5,8 @@
 // Schattenkarte. Das Mittel über alle Schritte ist das Licht der ganzen Lichtdecke. Beim Drehen muss
 // nichts davon neu gerechnet werden – deshalb flimmert nichts.
 import * as THREE from "three";
-import { sampleLights } from "../env";
 import { DEPTH_FRAG, DEPTH_VERT } from "../shaders";
-import { roomEnv } from "./room";
+import { sampleSky, shuffle, type PlaceUniforms, type SkyLight } from "./place";
 import { BAKE_FRAG, BAKE_VERT, CUT_DEPTH_FRAG, CUT_DEPTH_VERT, FLOOR_FRAG, FLOOR_VERT } from "./shaders";
 
 export const LAYER = { view: 0, cast: 1, bake: 2 } as const;
@@ -21,31 +20,17 @@ const FLOOR_BOX = new THREE.Vector4(FLOOR.x, FLOOR.y, 1 / FLOOR.w, 1 / FLOOR.h);
 const HULL_MIN = new THREE.Vector3(-3760, -1010, -5);
 const HULL_MAX = new THREE.Vector3(800, 1010, 1420);
 
-interface Ray {
-  dir: THREE.Vector3;
-  rad: THREE.Vector3;
-  omega: number;
-}
-
 /** Himmel und Boden, je vier zu einem Schritt gruppiert. */
-export function carLights(steps: number): Ray[][] {
-  const up = sampleLights(roomEnv, steps * 3).map((s): Ray => {
-    const c = roomEnv(s.dir.x, s.dir.y, s.dir.z);
-    return { dir: s.dir, rad: new THREE.Vector3(...c), omega: s.power.x / c[0] };
-  });
-  const bits = Math.max(1, Math.ceil(Math.log2(steps)));
-  const down = Array.from({ length: steps }, (_, i) => {
-    let r = 0;
-    for (let b = 0; b < bits; b++) if (i & (1 << b)) r |= 1 << (bits - 1 - b);
-    return { i, r };
-  })
-    .sort((a, b) => a.r - b.r)
-    .map(({ i }): Ray => {
+export function carLights(steps: number, cells: Float32Array): SkyLight[][] {
+  const up = sampleSky(cells, steps * 3);
+  const down = shuffle(
+    Array.from({ length: steps }, (_, i): SkyLight => {
       const z = -(i + 0.5) / steps;
       const a = i * Math.PI * (3 - Math.sqrt(5));
       const q = Math.sqrt(1 - z * z);
       return { dir: new THREE.Vector3(q * Math.cos(a), q * Math.sin(a), z), rad: new THREE.Vector3(), omega: (2 * Math.PI) / steps };
-    });
+    }),
+  );
   return down.map((d, i) => [up[i * 3]!, up[i * 3 + 1]!, up[i * 3 + 2]!, d]);
 }
 
@@ -115,7 +100,7 @@ export class LightRig {
   /** Wagen ist aufgeschnitten. */
   open = false;
   private readonly cam = new THREE.OrthographicCamera();
-  private readonly rays: Ray[][];
+  private rays: SkyLight[][];
   private readonly bakeCam = new THREE.Camera();
   private readonly floorScene = new THREE.Scene();
   private readonly floorMat: THREE.RawShaderMaterial;
@@ -127,13 +112,16 @@ export class LightRig {
     private gl: THREE.WebGLRenderer,
     readonly steps: number,
     cell: number,
+    cells: Float32Array,
+    place: PlaceUniforms,
   ) {
     this.size = cell * 2;
     const depth = new THREE.DepthTexture(this.size, this.size, THREE.UnsignedIntType);
     depth.minFilter = depth.magFilter = THREE.NearestFilter;
     this.map = new THREE.WebGLRenderTarget(this.size, this.size, { depthTexture: depth, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
-    this.rays = carLights(steps);
+    this.rays = carLights(steps, cells);
     this.u = {
+      ...place,
       uLightDir: { value: Array.from({ length: LIGHTS }, () => new THREE.Vector3(0, 0, 1)) },
       uLightRad: { value: Array.from({ length: LIGHTS }, () => new THREE.Vector4()) },
       uLightMat: { value: Array.from({ length: LIGHTS }, () => new THREE.Matrix4()) },
@@ -149,6 +137,11 @@ export class LightRig {
     q.frustumCulled = false;
     this.floorScene.add(q);
     this.bakeCam.layers.set(LAYER.bake);
+  }
+
+  /** Anderer Himmel: gilt ab dem nächsten Lichtlauf. */
+  setSky(cells: Float32Array) {
+    this.rays = carLights(this.steps, cells);
   }
 
   /** Material für eine Punktwolke: at = erster Platz im Speicher. */

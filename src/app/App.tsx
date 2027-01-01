@@ -15,6 +15,7 @@ import { TirePanel } from "../ui/panels/TirePanel";
 import { VariantsPanel } from "../ui/panels/VariantsPanel";
 import { WheelPanel } from "../ui/panels/WheelPanel";
 import type { TechView } from "../ui/Technik";
+import { PLACES } from "../stage/car/place";
 import type { Side } from "../stage/car/stage";
 import { CutBar } from "../ui/CutBar";
 import { cutMeasures, type Before } from "../ui/measures";
@@ -217,7 +218,7 @@ export function App() {
     <div className={wide ? "app is-wide" : "app"}>
       <h1 className="sr-only">E46 Fahrwerk</h1>
       {spatial ? (
-        <CarView ref={car} state={solid} live={live} focus={focus} insets={clear} tags={tags} dims={dims && shown === "hoehe" && !plane} cut={plane} measures={measures} onFocus={setFocus} onError={onFlat} />
+        <CarView ref={car} place={s.place} state={solid} live={live} focus={focus} insets={clear} tags={tags} dims={dims && shown === "hoehe" && !plane} cut={plane} measures={measures} onFocus={setFocus} onError={onFlat} />
       ) : (
         <Stage ref={stage} photo={photo ?? null} reference={reference} state={state} live={live} focus={focus} insets={insets} tags={tags} dims={dims && shown === "hoehe"} onFocus={setFocus} onMissing={onMissing} />
       )}
@@ -307,6 +308,19 @@ export function App() {
                       setFocus("auto");
                       setMenu(null);
                       window.setTimeout(() => car.current?.look(p.pose), 0);
+                    }}
+                  />
+                ))}
+              {spatial && <hr />}
+              {spatial &&
+                Object.values(PLACES).map((p) => (
+                  <MenuItem
+                    key={p.id}
+                    label={p.label}
+                    checked={s.place === p.id}
+                    onClick={() => {
+                      setMenu(null);
+                      s.setPlace(p.id);
                     }}
                   />
                 ))}

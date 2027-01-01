@@ -3,6 +3,7 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useSta
 import * as THREE from "three";
 import { loadBody, type Axle } from "../stage/car/body";
 import { Orbit, type Pose, type Window } from "../stage/car/orbit";
+import { PLACES, type PlaceId } from "../stage/car/place";
 import { AXLES, CarStage, type CarStageState, type CutSpec, type Side } from "../stage/car/stage";
 import type { Measure } from "./measures";
 import type { Focus, Insets, StageHandle, Tag } from "./Stage";
@@ -12,13 +13,13 @@ const LIGHT = new URLSearchParams(window.location.search).has("leicht");
 const calm = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 const dpr = () => Math.min(2, Math.max(1, window.devicePixelRatio || 1));
 
-const START: Pose = { az: -40, el: 8, zoom: 1 };
+const START: Pose = { az: -40, el: 5, zoom: 1 };
 /** Feste Ansichten für das Menü. */
 export const POSES: { id: string; label: string; pose: Pose }[] = [
   { id: "schraeg", label: "Schräg von vorn", pose: START },
   { id: "seite", label: "Von der Seite", pose: { az: -90, el: 4, zoom: 1 } },
   { id: "front", label: "Von vorn", pose: { az: 0, el: 5, zoom: 1 } },
-  { id: "heck", label: "Schräg von hinten", pose: { az: -146, el: 9, zoom: 1 } },
+  { id: "heck", label: "Schräg von hinten", pose: { az: -146, el: 6, zoom: 1 } },
 ];
 
 export interface CarViewHandle extends StageHandle {
@@ -30,6 +31,7 @@ export interface CarViewHandle extends StageHandle {
 const BASE = 2725;
 
 interface Props {
+  place: PlaceId;
   state: CarStageState | null;
   live: boolean;
   focus: Focus;
@@ -43,7 +45,7 @@ interface Props {
   onError: () => void;
 }
 
-export const CarView = forwardRef<CarViewHandle, Props>(function CarView({ state, live, focus, insets, tags, dims, cut, measures, onFocus, onError }, ref) {
+export const CarView = forwardRef<CarViewHandle, Props>(function CarView({ place, state, live, focus, insets, tags, dims, cut, measures, onFocus, onError }, ref) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const lines = useRef<SVGPathElement>(null);
@@ -56,6 +58,9 @@ export const CarView = forwardRef<CarViewHandle, Props>(function CarView({ state
   const [ready, setReady] = useState(false);
   const [shown, setShown] = useState(false);
   const latest = useRef({ insets, focus, dims, state, measures });
+  // Ein gespeicherter Ort, den es nicht mehr gibt, soll nichts kaputt machen
+  const site: PlaceId = place in PLACES ? place : "draussen";
+  const first = useRef(site);
   latest.current = { insets: latest.current.insets, focus, dims, state, measures };
   /** Gezeigter Schnitt, Ziel der laufenden Fahrt und wie weit er aufgefahren ist (0…1). */
   const opened = useRef<{ cut: CutSpec | null; goal: CutSpec | null; k: number; raf: number }>({ cut: null, goal: null, k: 0, raf: 0 });
@@ -216,7 +221,7 @@ export const CarView = forwardRef<CarViewHandle, Props>(function CarView({ state
     loadBody()
       .then((body) => {
         if (off) return;
-        stage.current = new CarStage(r, body, LIGHT ? { steps: 6, shadow: 512, showAfter: 2, still: 2, samples: 0, detail: 0.3 } : { steps: coarse ? 72 : 96, shadow: coarse ? 1024 : 1536 });
+        stage.current = new CarStage(r, body, { place: first.current, ...(LIGHT ? { steps: 6, shadow: 512, showAfter: 2, still: 2, samples: 0, detail: 0.3, mirror: 0.2 } : { steps: coarse ? 72 : 96, shadow: coarse ? 1024 : 1536 }) });
         setReady(true);
       })
       .catch(() => !off && onError());
@@ -230,6 +235,14 @@ export const CarView = forwardRef<CarViewHandle, Props>(function CarView({ state
       gl.current = null;
     };
   }, [onError]);
+
+  // Anderer Ort: neues Licht, neuer Hintergrund
+  useEffect(() => {
+    first.current = site;
+    if (!ready) return;
+    stage.current?.setPlace(site);
+    loop();
+  }, [ready, site, loop]);
 
   // Größe der Zeichenfläche und freie Fläche
   useEffect(() => {

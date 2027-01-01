@@ -280,7 +280,8 @@ void main() {
   lit *= 1.0 - fc;
   // Was die Spiegelung verdeckt, ist selbst beleuchtet: ein Rest bleibt
   float m = max(so, ((so * 0.92 - 1.62) * so + 1.7) * so);
-  oCol = vec4(lit + mirror * mix(0.06, 1.0, m), 1.0);
+  // Alpha trägt die Höhe über dem Boden: das Spiegelbild wird damit nach oben hin weicher
+  oCol = vec4(lit + mirror * mix(0.06, 1.0, m), max(vWorld.z, 0.0));
 #else
   vec3 mirror = envAt(R, uCoatRough) * fc * groundShade(vWorld, R, 0.05) + gloss * (1.0 - fc);
   lit *= 1.0 - fc;

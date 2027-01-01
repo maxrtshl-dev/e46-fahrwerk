@@ -1,6 +1,5 @@
 // Drehbare Bühne: der ganze Wagen aus dem vermessenen Modell, mit gerechneten Rädern.
 import * as THREE from "three";
-import { envTexture } from "../env";
 import { paint, type Paint } from "../finishes";
 import { outward, wheelMatrix } from "../photoCamera";
 import { VERT } from "../shaders";
@@ -11,7 +10,7 @@ import type { Axle, BodyModel } from "./body";
 import { BodyCut, cutPlane, disposeCaps, FILL, NO_CUT, radial, wheelCaps, type CutSpec, type LineUniforms, type Side } from "./cut";
 import { bindStore, LAYER, LightRig, LightStore, storeUniforms } from "./light";
 import type { Detail } from "./orbit";
-import { FLOOR_ALBEDO, roomEnv } from "./room";
+import { asphaltMap, bindPlace, placeData, PLACES, placeUniforms, type PlaceId } from "./place";
 import { BACK_FRAG, BACK_VERT, CAR_FRAG, GLASS_FRAG, OUT_FRAG, OUT_VERT } from "./shaders";
 
 export type { CutSpec, Side } from "./cut";
@@ -66,15 +65,16 @@ const SURFACE: Record<string, { paint: Paint; kind?: number }> = {
   weiss: { paint: P(0.62, 0.62, 0.6, 0, 0.45, 0.3) },
   rueckrot: { paint: P(0.3, 0.008, 0.012, 0.15, 0.32, 1, 0, 0.02), kind: 7 },
   rueckklar: { paint: P(0.56, 0.55, 0.55, 0.5, 0.26, 1, 0, 0.02), kind: 7 },
-  innen: { paint: P(0.02, 0.02, 0.021, 0, 0.75) },
-  leder: { paint: P(0.02, 0.0198, 0.0195, 0, 0.5) },
-  himmel: { paint: P(0.2, 0.195, 0.185, 0, 0.9) },
+  // Innen kommt nur an, was die getönten Scheiben durchlassen
+  innen: { paint: P(0.009, 0.009, 0.0095, 0, 0.75) },
+  leder: { paint: P(0.009, 0.0089, 0.0088, 0, 0.5) },
+  himmel: { paint: P(0.05, 0.049, 0.047, 0, 0.9) },
   unten: { paint: P(0.012, 0.012, 0.012, 0, 0.9) },
   radhaus: { paint: P(0.011, 0.011, 0.012, 0, 0.88) },
 };
 /** Durchsichtige Teile: Tönung (linear), Deckung bei senkrechtem Blick, Glanz. */
 const GLASS: Record<string, [number, number, number, number, number]> = {
-  glas: [0.006, 0.0075, 0.007, 0.5, 1],
+  glas: [0.004, 0.005, 0.0048, 0.62, 1],
   linse: [0.02, 0.021, 0.022, 0.25, 1],
   klar: [0.02, 0.0205, 0.021, 0.06, 1],
 };
@@ -117,6 +117,9 @@ export interface CarStageOptions {
   showAfter?: number;
   /** Bilder für die Kantenglättung im Stand. */
   still?: number;
+  /** Größe des Spiegelbilds im Boden, Bruchteil des Bildes; 0 = ohne. */
+  mirror?: number;
+  place?: PlaceId;
 }
 
 /** Radteile für die Bühne ausdünnen; das Innere des Reifens sieht hier niemand. */
@@ -138,10 +141,16 @@ export class CarStage {
   private readonly body = new THREE.Group();
   private readonly cam = new THREE.PerspectiveCamera(28, 1, 200, 40000);
   private readonly store = storeUniforms();
+  private readonly at = placeUniforms();
   private readonly shared;
   private readonly rig: LightRig;
   private readonly kit: PartKit;
-  private readonly env: THREE.WebGLRenderTarget;
+  private env: THREE.WebGLRenderTarget | null = null;
+  private readonly grain = asphaltMap();
+  /** Der Wagen von unten durch den Boden gesehen: sein Spiegelbild. */
+  private mirror: THREE.WebGLRenderTarget | null = null;
+  private readonly mirrorCam = new THREE.PerspectiveCamera();
+  site: PlaceId;
   private shown: LightStore | null = null;
   private work: LightStore | null = null;
   private wheels: WheelSet | null = null;
@@ -183,19 +192,12 @@ export class CarStage {
     readonly model: BodyModel,
     o: CarStageOptions = {},
   ) {
-    this.o = { steps: 40, shadow: 1024, floor: 896, samples: 4, detail: 0.55, showAfter: 8, still: 16, ...o };
-    const pm = new THREE.PMREMGenerator(gl);
-    const open = this.openFloor();
-    // Spiegelung rauer Flächen: Raum oben, freier Boden unten
-    const tex = envTexture((x, y, z) => (z > 0 ? roomEnv(x, y, z) : (open.map((v) => (v * FLOOR_ALBEDO) / Math.PI) as [number, number, number])));
-    this.env = pm.fromEquirectangular(tex);
-    tex.dispose();
-    pm.dispose();
-    const base = lightUniforms();
-    base.uEnv.value = this.env.texture;
-    this.shared = { ...base, ...this.store };
+    this.o = { steps: 40, shadow: 1024, floor: 896, samples: 4, detail: 0.55, showAfter: 8, still: 16, mirror: 0.36, place: "draussen", ...o };
+    this.site = this.o.place;
+    this.shared = { ...lightUniforms(), ...this.store, ...this.at };
     this.kit = { uniforms: this.shared, fragment: CAR_FRAG, defines: { BAKED: 1 }, slim: SLIM };
-    this.rig = new LightRig(gl, this.o.steps, this.o.shadow);
+    const cells = this.enter(this.site);
+    this.rig = new LightRig(gl, this.o.steps, this.o.shadow, cells, this.at);
     this.scene.add(this.body);
     this.body.matrixAutoUpdate = false;
     this.makeBody();
@@ -208,7 +210,20 @@ export class CarStage {
         glslVersion: THREE.GLSL3,
         vertexShader: BACK_VERT,
         fragmentShader: BACK_FRAG,
-        uniforms: { ...this.shared, uUnproject: { value: new THREE.Matrix4() }, uBackLow: { value: new THREE.Vector3(0.4, 0.41, 0.425) }, uBackHigh: { value: new THREE.Vector3(0.74, 0.755, 0.78) }, uFloorTone: { value: 0.37 } },
+        uniforms: {
+          ...this.shared,
+          uUnproject: { value: new THREE.Matrix4() },
+          uBackLow: { value: new THREE.Vector3() },
+          uBackHigh: { value: new THREE.Vector3() },
+          uBack: { value: new THREE.Vector4() },
+          uRim: { value: new THREE.Vector3() },
+          uReach: { value: 1 },
+          uGround: { value: new THREE.Vector3() },
+          uGrain: { value: this.grain },
+          uMirror: { value: null as THREE.Texture | null },
+          uMirrorMat: { value: new THREE.Matrix4() },
+          uMirrorPx: { value: 1 },
+        },
         depthTest: false,
         depthWrite: false,
       }),
@@ -234,20 +249,42 @@ export class CarStage {
     const rt = { type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false } as const;
     this.hdr = new THREE.WebGLRenderTarget(4, 4, { ...rt, samples: this.o.samples, depthBuffer: true, stencilBuffer: true });
     this.acc = new THREE.WebGLRenderTarget(4, 4, { ...rt, depthBuffer: false });
+    if (this.o.mirror > 0) this.mirror = new THREE.WebGLRenderTarget(4, 4, { ...rt, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, depthBuffer: true, stencilBuffer: true });
+    this.dress();
   }
 
-  private openFloor(): [number, number, number] {
-    // Beleuchtung des freien Bodens: Integral der Lichtdecke
-    const e: [number, number, number] = [0, 0, 0];
-    const n = 4000;
-    for (let i = 0; i < n; i++) {
-      const z = (i + 0.5) / n;
-      const a = i * Math.PI * (3 - Math.sqrt(5));
-      const q = Math.sqrt(1 - z * z);
-      const c = roomEnv(q * Math.cos(a), q * Math.sin(a), z);
-      for (let k = 0; k < 3; k++) e[k]! += (c[k]! * z * 2 * Math.PI) / n;
-    }
-    return e;
+  /** Umgebung aufbauen: scharfe Karte, geglättete Karte für raue Flächen, Zellen für die Lichtproben. */
+  private enter(id: PlaceId): Float32Array {
+    const p = PLACES[id];
+    const d = placeData(p);
+    const pm = new THREE.PMREMGenerator(this.gl);
+    this.env?.dispose();
+    this.env = pm.fromEquirectangular(d.map);
+    pm.dispose();
+    this.at.uSky.value?.dispose();
+    bindPlace(this.at, p, d);
+    this.shared.uEnv.value = this.env.texture;
+    this.shared.uEnvLod.value = Math.log2(this.env.width) - 3;
+    return d.cells;
+  }
+  /** Boden und Hintergrund passend zum Ort. */
+  private dress() {
+    const p = PLACES[this.site];
+    const u = this.back.material.uniforms;
+    u.uBackLow!.value.set(...(p.backdrop?.[0] ?? [0, 0, 0]));
+    u.uBackHigh!.value.set(...(p.backdrop?.[1] ?? [0, 0, 0]));
+    u.uBack!.value.set(p.backdrop ? 1 : 0, p.bokeh, 0, 0);
+    u.uRim!.value.set(...p.rim);
+    u.uReach!.value = p.reach;
+    u.uGround!.value.set(p.ground.grain, p.ground.film, p.ground.rough);
+    this.out.mat.uniforms.uExposure!.value = p.exposure;
+  }
+  setPlace(id: PlaceId) {
+    if (id === this.site) return;
+    this.site = id;
+    this.rig.setSky(this.enter(id));
+    this.dress();
+    this.relight = this.dirty = true;
   }
 
   private geometry(ab: number, n: number): THREE.BufferGeometry {
@@ -589,6 +626,7 @@ export class CarStage {
     if (this.hdr.width === w && this.hdr.height === h) return;
     this.hdr.setSize(w, h);
     this.acc.setSize(w, h);
+    this.mirror?.setSize(Math.max(8, Math.round(w * this.o.mirror)), Math.max(8, Math.round(h * this.o.mirror)));
     this.dirty = true;
   }
   get width() {
@@ -624,6 +662,41 @@ export class CarStage {
     this.line.uPx.value.set((2 * Math.tan((v.fov * Math.PI) / 360)) / this.height, 0.55 * this.pixel);
     this.shared.uEye.value.copy(c.position);
     (this.back.material.uniforms.uUnproject!.value as THREE.Matrix4).copy(c.matrixWorld).multiply(c.projectionMatrixInverse);
+  }
+
+  /** Spiegelbild im Boden: dieselbe Kamera, an der Bodenebene gespiegelt, sieht den echten Wagen von unten. */
+  private reflect() {
+    const m = this.mirror;
+    const u = this.back.material.uniforms as Record<string, THREE.IUniform>;
+    if (!m) return;
+    const { gl, view: v, mirrorCam: c } = this;
+    const p = this.cam.position;
+    c.up.set(0, 0, 1);
+    c.position.set(p.x, p.y, -p.z);
+    c.lookAt(v.target[0], v.target[1], -v.target[2]);
+    c.fov = v.fov;
+    c.aspect = this.width / this.height;
+    c.near = this.cam.near;
+    c.far = this.cam.far;
+    c.updateProjectionMatrix();
+    c.updateMatrixWorld(true);
+    c.projectionMatrix.premultiply(new THREE.Matrix4().makeTranslation(2 * v.shift[0], -2 * v.shift[1], 0));
+    c.projectionMatrixInverse.copy(c.projectionMatrix).invert();
+    c.layers.set(LAYER.view);
+    const back = (u.uUnproject!.value as THREE.Matrix4).clone();
+    u.uUnproject!.value.copy(c.matrixWorld).multiply(c.projectionMatrixInverse);
+    u.uMirror!.value = null;
+    (u.uBack!.value as THREE.Vector4).w = 0;
+    this.shared.uEye.value.copy(c.position);
+    gl.setRenderTarget(m);
+    gl.clear(true, true, true);
+    gl.render(this.scene, c);
+    this.shared.uEye.value.copy(p);
+    u.uUnproject!.value.copy(back);
+    u.uMirror!.value = m.texture;
+    u.uMirrorMat!.value.multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse);
+    u.uMirrorPx!.value = m.height / 2 / Math.tan((v.fov * Math.PI) / 360);
+    (u.uBack!.value as THREE.Vector4).w = 1;
   }
 
   /** Bildpunkt (0…1, y nach unten) und Entfernung; hinter der Kamera negativ. */
@@ -711,6 +784,7 @@ export class CarStage {
       const [w, h] = [Math.round(this.width * this.scale), Math.round(this.height * this.scale)];
       this.aim();
       this.scene.updateMatrixWorld();
+      this.reflect();
       this.hdr.viewport.set(0, 0, w, h);
       gl.setRenderTarget(this.hdr);
       gl.clear(true, true, true);
@@ -723,6 +797,8 @@ export class CarStage {
       const n = this.stillN;
       this.aim(n ? halton(n, 2) - 0.5 : 0, n ? halton(n, 3) - 0.5 : 0);
       this.scene.updateMatrixWorld();
+      if (!n) this.reflect();
+      (this.back.material.uniforms.uBack!.value as THREE.Vector4).z = n * 0.37;
       gl.setRenderTarget(this.hdr);
       gl.clear(true, true, true);
       gl.render(this.scene, this.cam);
@@ -750,7 +826,10 @@ export class CarStage {
     this.section.dispose();
     this.hdr.dispose();
     this.acc.dispose();
-    this.env.dispose();
+    this.env?.dispose();
+    this.at.uSky.value?.dispose();
+    this.grain.dispose();
+    this.mirror?.dispose();
     this.body.traverse((o) => {
       if (o instanceof THREE.Mesh || o instanceof THREE.Points) {
         (o.geometry as THREE.BufferGeometry).dispose();

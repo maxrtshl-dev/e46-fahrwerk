@@ -1,10 +1,28 @@
 // Shader der drehbaren Bühne: Licht je Netzpunkt, Boden, Scheiben, Bildausgabe.
 import { FRAG } from "../shaders";
-import { FLOOR_ALBEDO, ROOM_GLSL } from "./room";
+import { GRAIN_TILE } from "./place";
+
+/** Umgebung nachschlagen, mit Standort (unter einer Lichtdecke wandern Spiegelungen über den Lack) und Unschärfe. */
+const SKY_GLSL = /* glsl */ `
+uniform sampler2D uSky;
+uniform vec4 uSkyAt;      // Höhe der Lichtdecke (negativ: Umkreis der Bäume), Mitte x, Bezugshöhe, Bildpunkte je rad
+uniform vec3 uFloorTint;  // Rückstrahlgrad des Bodens / π
+vec3 sky(vec3 d, float blur) {
+  vec2 uv = vec2(atan(-d.y, d.x) * 0.15915494 + 0.5, asin(clamp(d.z, -1.0, 1.0)) * 0.31830989 + 0.5);
+  return textureLod(uSky, uv, log2(max(1.0, blur * uSkyAt.w))).rgb;
+}
+vec3 room(vec3 p, vec3 d, float blur) {
+  if (uSkyAt.x < 0.0) {
+    vec3 o = p - vec3(uSkyAt.y, 0.0, uSkyAt.z);
+    float b = dot(o, d);
+    d = normalize(o + d * (sqrt(max(b * b - dot(o, o) + uSkyAt.x * uSkyAt.x, 0.0)) - b));
+  } else if (d.z > 1e-3) d = normalize(p + d * ((uSkyAt.x - p.z) / d.z) - vec3(uSkyAt.y, 0.0, uSkyAt.z));
+  return sky(d, blur);
+}`;
 
 /** Boden in der Spiegelung: gleiche Schatten wie der sichtbare Boden, weiter weg verläuft er in den Raum. */
 const SURROUND_GLSL = /* glsl */ `
-${ROOM_GLSL}
+${SKY_GLSL}
 uniform sampler2D uFloor;
 uniform vec4 uFloorBox;   // x0, y0, 1/Länge, 1/Breite
 uniform vec3 uFloorOpen;  // Beleuchtung ohne Wagen
@@ -26,7 +44,7 @@ vec3 surround(vec3 p, vec3 d, float blur) {
   float h = 0.004 + blur * 0.6;
   if (d.z > h) return up;
   float t = max(p.z, 2.0) / max(-d.z, 0.004);
-  vec3 g = floorE(p.xy + d.xy * t, log2(1.0 + blur * t * 0.12)) * ${(FLOOR_ALBEDO / Math.PI).toFixed(5)};
+  vec3 g = floorE(p.xy + d.xy * t, log2(1.0 + blur * t * 0.12)) * uFloorTint;
   vec3 far = room(p, vec3(d.xy, 0.0), 0.0);
   g = mix(g, far, smoothstep(3500.0, 16000.0, t));
   return mix(g, up, smoothstep(-h, h, d.z));
@@ -99,7 +117,7 @@ void main() {
     float s = free(i, vP + vN * uBias.x + L * uBias.y);
     vec3 rad = uLightRad[i].rgb;
     float w = uLightRad[i].a;
-    if (L.z < 0.0) rad = floorE(vP.xy + L.xy * (max(vP.z, 0.0) / max(-L.z, 0.03)), 1.0) * ${(FLOOR_ALBEDO / Math.PI).toFixed(5)};
+    if (L.z < 0.0) rad = floorE(vP.xy + L.xy * (max(vP.z, 0.0) / max(-L.z, 0.03)), 1.0) * uFloorTint;
     rad *= w;
     float k = max(c, 0.0);
     o0 += vec4(rad * (k * s), w * k * s);
@@ -147,20 +165,99 @@ precision highp float;
 in vec3 vRay;
 out vec4 o;
 uniform vec3 uEye;
-uniform vec3 uBackLow; uniform vec3 uBackHigh; uniform float uFloorTone;
+uniform vec3 uBackLow; uniform vec3 uBackHigh;
+uniform vec4 uBack;        // 1 = Verlauf statt Umgebung, Unschärfe (rad), Drehung der Proben, 1 = Spiegelbild vorhanden
+uniform vec3 uRim; uniform float uReach;
+uniform vec3 uGround;      // Körnung, Film, Rauheit des Films
+uniform sampler2D uGrain;
+uniform sampler2D uMirror; uniform mat4 uMirrorMat;
+uniform float uMirrorPx;   // Bildpunkte des Spiegelbilds je rad
+uniform mediump samplerCube uEnv; uniform float uEnvLod;
 ${SURROUND_GLSL}
+vec3 farOff(vec3 d) {
+  if (uBack.x > 0.5) return mix(uBackLow, uBackHigh, smoothstep(-0.04, 0.5, d.z));
+  // Weit hinter der Schärfe: Zerstreuungskreis statt Weichzeichner
+  vec3 a = normalize(vec3(-d.y, d.x, 0.0)), b = cross(d, a), s = vec3(0.0);
+  for (int i = 0; i < 14; i++) {
+    float w = float(i) * 2.39996 + uBack.z, r = sqrt((float(i) + 0.5) / 14.0) * uBack.y;
+    vec3 q = d + (a * cos(w) + b * sin(w)) * r;
+    s += sky(normalize(vec3(q.xy, max(q.z, 0.0))), uBack.y * 0.55);
+  }
+  return s / 14.0;
+}
+float soft(vec2 p) {
+  vec2 i = floor(p), f = p - i;
+  f = f * f * (3.0 - 2.0 * f);
+  #define H(o) fract(sin(dot(i + o, vec2(127.1, 311.7))) * 43758.5453)
+  return mix(mix(H(vec2(0, 0)), H(vec2(1, 0)), f.x), mix(H(vec2(0, 1)), H(vec2(1, 1)), f.x), f.y);
+}
 void main() {
   vec3 d = normalize(vRay);
-  vec3 wall = mix(uBackLow, uBackHigh, smoothstep(-0.04, 0.5, d.z));
-  vec3 c = wall;
-  if (d.z < -0.0005) {
-    float t = uEye.z / -d.z;
-    vec2 q = uEye.xy + d.xy * t;
-    vec3 f = floorE(q, 0.0) / uFloorOpen * uFloorTone;
-    float r = length((q - vec2(-1362.0, 0.0)) * vec2(0.8, 1.0));
-    c = mix(f, wall, smoothstep(2600.0, 9000.0, r) );
+  float t = uEye.z / max(-d.z, 2e-4);
+  vec2 q = uEye.xy + d.xy * t;
+  vec4 g = texture(uGrain, q / ${GRAIN_TILE.toFixed(1)});
+  vec4 g2 = texture(uGrain, vec2(q.y, -q.x) / ${(GRAIN_TILE * 1.73).toFixed(1)} + 0.31);
+  float blur = uBack.x > 0.5 ? 0.0 : uBack.y;
+  if (d.z >= blur) {
+    o = vec4(farOff(d), 4000.0);
+    return;
   }
-  o = vec4(c, 1.0);
+  vec3 E = floorE(q, 0.0);
+  float shade = dot(E, vec3(0.333)) / dot(uFloorOpen, vec3(0.333));
+  // Flecken: abgefahrene, hellere Spuren und feuchte Stellen
+  // Weit weg laufen sie zu Streifen zusammen: dort zählt nur noch der Mittelwert
+  float clear = 1.0 - smoothstep(7000.0, 21000.0, t);
+  float big = mix(0.5, soft(q / 1900.0) * 0.6 + soft(q / 640.0 + 7.0) * 0.4, clear);
+  float damp = mix(0.4, smoothstep(0.36, 0.72, soft(q / 2600.0 + 3.0) * 0.6 + soft(q / 830.0 + 11.0) * 0.4), clear);
+  float tone = mix(1.0, (g.r * 0.72 + g2.r * 0.28) * 5.06, 0.92);
+  vec3 c = E * uFloorTint * mix(1.0, tone * (0.78 + 0.44 * big) * mix(1.1, 0.84, damp), uGround.x);
+  vec3 tilt = vec3((g.gb - 0.5) * -2.2 * uGround.x, 0.0);
+  float film = uGround.y * mix(1.0, 0.35 + 0.65 * damp, uGround.x);
+  float nv = max(-d.z, 0.02);
+  // Trockener Splitt: matter Schein gegen den Himmel
+  if (uGround.x > 0.0) {
+    vec3 R = reflect(d, normalize(vec3(tilt.xy, 1.0)));
+    R = normalize(vec3(R.xy, max(R.z, 0.0) + 0.22));
+    c += textureLod(uEnv, vec3(R.x, R.z, -R.y), uEnvLod * 0.78).rgb * (0.012 + 0.075 * pow(1.0 - nv, 4.0)) * shade;
+  }
+  // Film: Spiegelbild des Wagens, mit dem Abstand vom Boden immer weicher
+  // Streifend verdecken sich die Steine gegenseitig, der Film spiegelt dort weniger als glattes Wasser
+  float f = (0.03 + 0.97 * pow(1.0 - nv, 5.0)) * mix(1.0, smoothstep(0.0, 0.2, nv) * 0.85 + 0.15, uGround.x);
+  vec3 r;
+  if (uBack.w > 0.5) {
+    vec4 m = uMirrorMat * vec4(q, 0.0, 1.0);
+    vec2 uv = m.xy / m.w * 0.5 + 0.5 + tilt.xy * 0.012;
+    float h = max(textureLod(uMirror, uv, 4.5).a, 4.0);
+    float far = h / nv;
+    float wide = uGround.z * far / (t + far) * uMirrorPx * 0.8;
+    float side = max(wide * clamp(1.6 * nv, 0.2, 1.0), 1.0);
+    vec2 px = 1.0 / vec2(textureSize(uMirror, 0));
+    r = vec3(0.0);
+    float sum = 0.0;
+    for (int i = -4; i <= 4; i++) {
+      float k = float(i) / 4.0, w = exp(-2.2 * k * k);
+      r += textureLod(uMirror, uv + vec2(0.0, k * wide * px.y), log2(max(side, wide * 0.24))).rgb * w;
+      sum += w;
+    }
+    r /= sum;
+  } else {
+    vec3 R = reflect(d, vec3(0.0, 0.0, 1.0));
+    r = room(vec3(q, 0.0), R, uGround.z) * shade;
+  }
+  c += r * f * film;
+  if (uBack.x > 0.5) {
+    // Hohlkehle: der Boden läuft weich in die Wand
+    float far = length((q - vec2(-1362.0, 0.0)) * vec2(0.8, 1.0));
+    c = mix(c, farOff(d), smoothstep(uReach * 0.48, uReach * 1.67, far));
+  } else {
+    // Kante des Platzes und Horizont liegen weit hinter der Schärfe: im Winkel verschliffen
+    vec2 e = uEye.xy - vec2(-1362.0, 0.0), dir = normalize(d.xy);
+    float b0 = dot(e, dir), s = -b0 + sqrt(max(b0 * b0 - dot(e, e) + uReach * uReach, 0.0));
+    float edge = atan(uEye.z / s), dip = -asin(clamp(d.z, -1.0, 1.0));
+    c = mix(uRim, c, smoothstep(-blur, blur, dip - edge));
+    c = mix(c, farOff(d), smoothstep(-blur, blur, d.z));
+  }
+  o = vec4(c, 4000.0);
 }`;
 
 /** Scheiben und Streuscheiben: Spiegelung plus Tönung, wird über das Bild gemischt. */

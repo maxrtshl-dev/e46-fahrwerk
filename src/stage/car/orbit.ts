@@ -27,7 +27,10 @@ const EL_MIN = 0.5;
 const EL_MAX = 68;
 const ZOOM_MIN = 0.7;
 const ZOOM_MAX = 7;
-const FOV = 24;
+/** Halber Bildwinkel: ganzer Wagen und Rad über die freie Breite, Schnitt über die Bildhöhe. Der Schnitt soll kaum fluchten. */
+const HALF = { car: 15.5, wheel: 11, detail: 12 } as const;
+/** Mehr Bildwinkel über die Höhe verzerrt am Rand sichtbar. */
+const HALF_MAX = 31;
 const rad = (d: number) => (d * Math.PI) / 180;
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 /** Kürzester Weg von a nach b, Grad. */
@@ -195,7 +198,10 @@ export class Orbit {
     const { insets: i } = w;
     const fw = Math.max(80, w.width - i.left - i.right);
     const fh = Math.max(80, w.height - i.top - i.bottom);
-    const F = w.height / 2 / Math.tan(rad(FOV) / 2);
+    // Brennweite in Bildpunkten
+    const focal = (half: number) => Math.max(fw / 2 / Math.tan(rad(half)), w.height / 2 / Math.tan(rad(HALF_MAX)));
+    const lens = Math.log(focal(HALF.car)) * (1 - k) + Math.log(focal(HALF.wheel)) * k;
+    const F = Math.exp(lens + (Math.log(w.height / 2 / Math.tan(rad(HALF.detail))) - lens) * h);
     const fit = (pts: [number, number, number][], mw: number, mh: number) => {
       const [ca, sa, ce, se] = [Math.cos(rad(az)), Math.sin(rad(az)), Math.cos(rad(el)), Math.sin(rad(el))];
       let d = 0;
@@ -221,7 +227,7 @@ export class Orbit {
       el,
       distance,
       target,
-      fov: FOV,
+      fov: (Math.atan(w.height / 2 / F) * 360) / Math.PI,
       shift: [(i.left + fw / 2) / w.width - 0.5, 0.5 - (i.top + fh / 2) / w.height],
     };
   }

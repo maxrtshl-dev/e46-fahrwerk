@@ -5,6 +5,7 @@ import raw from "../../public/e46_data.json";
 import type { E46Data, Overrides, Preset, Val, WheelSet, WheelStyle } from "../core/data";
 import { applyOverrides, req } from "../core/data";
 import { defaultAlign, type ScanAlign } from "../scene/scanAlign";
+import type { PlaceId } from "../stage/car/place";
 import { describe, variantSetup, type Variant } from "./variants";
 
 /** Daten aus dem Repo, unverändert. */
@@ -38,6 +39,8 @@ export interface Setup {
   finish: string;
   /** Gewählte Fotoansicht. */
   photo: string;
+  /** Umgebung der drehbaren Ansicht. */
+  place: PlaceId;
   /** Gewähltes Reifenmodell je Achse (Kennung aus db/tires), null = nach Norm. */
   tireModel: { front: string | null; rear: string | null };
   /** Eigene Werte je Pfad in e46_data.json – Messungen haben Vorrang. */
@@ -57,6 +60,7 @@ interface Store extends Setup {
   applyWheelSet: (w: WheelSet) => void;
   setTireModel: (axle: "front" | "rear", id: string | null) => void;
   setPhoto: (id: string) => void;
+  setPlace: (id: PlaceId) => void;
   setOverride: (path: string, v: Val | null) => void;
   replaceOverrides: (o: Overrides) => void;
   toggleTodo: (i: number) => void;
@@ -95,6 +99,7 @@ export const initialSetup: Setup = {
   design: "styling68",
   finish: "silber",
   photo: "3d",
+  place: "draussen",
   tireModel: { front: null, rear: null },
   overrides: {},
   variants: [],
@@ -139,6 +144,7 @@ export const useSetup = create<Store>()(
       applyWheelSet: (w) => set({ wheels: { front: toSetup(w.front), rear: toSetup(w.rear) }, wheelStyle: w.style, design: w.style, finish: "silber", wheelSet: w.id, tireModel: { front: null, rear: null } }),
       setTireModel: (axle, id) => set((st) => ({ tireModel: { ...st.tireModel, [axle]: id } })),
       setPhoto: (id) => set({ photo: id }),
+      setPlace: (id) => set({ place: id }),
       setOverride: (path, v) =>
         set((st) => {
           const next = { ...st.overrides };
