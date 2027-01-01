@@ -77,8 +77,8 @@ class Nase:
 # Falte: Lage aus der ersten Runde, Breite und Hoehe nach Bild
 FP = np.array([36, 40, 45, 50, 58, 70, 85, 100, 118.0])
 FY = np.array([352, 372, 398, 420, 455, 490, 515, 530, 540.0])
-FW = np.array([46, 48, 48, 46, 42, 36, 31, 27, 24.0])
-FA = np.array([4, 6, 7, 7, 6.5, 5.5, 4.5, 3.5, 2.5])
+FW = np.array([62, 66, 68, 66, 60, 50, 41, 34, 28.0])
+FA = np.array([3, 4.2, 4.8, 4.9, 4.5, 3.9, 3.3, 2.7, 2.1])
 
 
 def dat():
@@ -92,7 +92,7 @@ def res(v, R, F, n, teile=False):
     s = Nase(v)
     r = {}
     L = F['haube']
-    L = np.r_[[(-611, -731, 855)], L[L[:, 0] > -560]]
+    L = np.r_[[HAUBENECK], L[L[:, 0] > -560]]
     r['haube'] = s.f(n(L, 20)) / 2.0
     r['licht_o'] = s.f(n(F['licht_o'], 14, 0, 0.95)) / 3
     LA = F['licht_a']

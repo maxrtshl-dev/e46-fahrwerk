@@ -1,6 +1,8 @@
 # Seitenflaeche: Kotfluegel, Tuer, Seitenteil als h(u,z) ueber der Leitkurve. Sicke trennt oben/unten, Radlaeufe als Ausstellung.
 from daten import *
 import scipy.sparse as sp
+from scipy.interpolate import CubicSpline, PchipInterpolator
+from scipy.ndimage import gaussian_filter1d
 
 VL = 480.0
 VU = 150.0
@@ -86,6 +88,7 @@ class Seite:
             np.r_[0, 40, 80, 115, 150],
         )
         s.zs_x = None
+        s.ecke_h = None
 
     # Hoehenlinien
     def setz_linien(s, hs):
@@ -102,7 +105,7 @@ class Seite:
         s.zu = glatt1d(u[i], X[i, 2], 3, lam=1e5, rand=(720, 5230))
         o = []
         H = lad('front3d')['haube']
-        H = np.r_[[(-611, -731, 855)], H[H[:, 0] > -560]]
+        H = np.r_[[HAUBENECK], H[H[:, 0] > -560]]
         u, h = uh(H)
         o += [(a, b) for a, b in zip(u, H[:, 2])]
         g = R2[('gurt', 'seite')]
@@ -112,7 +115,24 @@ class Seite:
         X, u = auf_h('seite', g, lambda u, z: np.full(len(u), -60.0))
         o += [(a, b) for a, b in zip(u, X[:, 2])]
         o = np.array(sorted(o))
-        s.zo = glatt1d(o[:, 0], o[:, 1], 14, lam=1e4, rand=(720, 5230))
+        zo = glatt1d(o[:, 0], o[:, 1], 14, lam=1e4, rand=(720, 5230))
+        # Am Fuss der A-Saeule knickt die Oberkante in die Haubenfuge ab: dort genauer als die Ausgleichskurve
+        u = np.where(ECKE[:, 1] < 0, uh(np.where(ECKE < 0, ECKE, -800))[0], ux(ECKE[:, 0]))
+        k = np.r_[u.min() - 90, np.sort(u), u.max() + 150]
+        e = np.r_[0, (ECKE[:, 2] - zo(u))[np.argsort(u)], 0]
+        f = PchipInterpolator(k, e)
+        s.zo = lambda u: zo(u) + np.where((u > k[0]) & (u < k[-1]), f(np.clip(u, k[0], k[-1])), 0)
+
+    def setz_ecke(s):
+        """Oberkante am Fuss der A-Saeule seitlich auf die gemessenen Punkte ziehen, nach unten auslaufend"""
+        m = ECKE[:, 1] < 0
+        u, h = uh(ECKE[m])
+        i = np.argsort(u)
+        e = (h - s.basis_h(u, s.zo(u)))[i]
+        q = np.linspace(u.min() - 220, u.max() + 260, 240)
+        f = PchipInterpolator(np.r_[q[0], u.min() - 110, u[i], u.max() + 130, q[-1]], np.r_[0, 0, e, 0, 0])
+        # rund statt geknickt, sonst zeichnen sich die Stuetzpunkte in der Spiegelung ab
+        s.ecke_h = CubicSpline(q, gaussian_filter1d(f(q), 11 / (q[1] - q[0])))
 
     def vL(s, u, z):
         return (s.zs(u) - z) / (s.zs(u) - s.zu(u)) * VL
@@ -124,7 +144,30 @@ class Seite:
         u, z = np.broadcast_arrays(np.asarray(u, float), np.asarray(z, float))
         a = s.vL(u, z)
         b = s.vU(u, z)
-        return np.where(z <= s.zs(u), s.L(u, np.clip(a, 0, VL)), s.U(u, np.clip(b, 0, VU)))
+        h = np.where(z <= s.zs(u), s.L(u, np.clip(a, 0, VL)), s.U(u, np.clip(b, 0, VU)))
+        if s.ecke_h is not None:
+            x = s.ecke_h.x
+            h = h + np.where((u > x[0]) & (u < x[-1]), s.ecke_h(np.clip(u, x[0], x[-1])), 0) * np.clip((b - 40) / 110, 0, 1) ** 2
+        return h
+
+
+# Oberkante der Seite am Fuss der A-Saeule: Tuer, Saeule, Haubenfuge
+ECKE = np.array(
+    [
+        (-850, 1, 846.5),
+        (-778, 1, 848),
+        SAEULE_H,
+        (-670, -741, 850.3),
+        SAEULE_V,
+        HAUBENECK,
+        (-593, -733, 846),
+        (-574, -737.5, 840.5),
+        (-547, -741.8, 834),
+        (-509, -745.6, 826.3),
+        (-471, -748, 820.2),
+    ],
+    float,
+)
 
 
 def glatt1d(x, y, k, lam=1e4, rand=None, w=None):
@@ -147,11 +190,23 @@ def glatt1d(x, y, k, lam=1e4, rand=None, w=None):
     return lambda t: f(np.clip(t, a, b))
 
 
-LIPPE = 15.0  # senkrechter Streifen ueber der Radlaufkante, in den Fotos als schmales graues Band zu sehen
+LIPPE = 17.0  # senkrechter Streifen ueber der Radlaufkante, in den Fotos als schmales graues Band zu sehen
+WULST = 112.0  # Breite der Ausstellung ab der Kante, im Seitenfoto am Glanz abzulesen
+
+
+def wulst(q):
+    """Verlauf der Ausstellung ab dem flachen Ring (q = 0) bis zum Auslauf (q = 1): aussen am steilsten.
+    Unter null geht es gerade weiter, damit Differenzen am Ring einseitig stimmen"""
+    p = np.clip(q, 0, 1)
+    return np.where(q < 0, 1 - 0.25 * q, (1 - 0.25 * p) * (1 - p * p) ** 1.7)
+
+
+def weichmin(a, b, k):
+    return -k * np.logaddexp(-a / k, -b / k)
 
 
 def flanke_s(rho, w):
-    """Verlauf der Radlaufausstellung: 1 an der Kante, senkrechte Lippe, weich auslaufend"""
+    """Weicher Uebergang fuer Anbauteile: 1 an der Kante, 0 im Abstand w"""
     q = np.clip((rho - LIPPE) / (w - LIPPE), 0, 1)
     return (1 - q) ** 2 * (1 + 2 * q)
 
@@ -200,7 +255,7 @@ def baue(verb=True, runden=5):
         for k, sg in (('tuer_h1', 4.0), ('tuer_h1b', 3.5), ('tuer_h2', 3.0)):
             add(n(T3[k][0][1:-1], 12), sg)
         H = F['haube']
-        H = np.r_[[(-611, -731, 855)], H[H[:, 0] > -560]]
+        H = np.r_[[HAUBENECK], H[H[:, 0] > -560]]
         add(n(H, 24), 2.0)
         add(
             np.array(
@@ -216,6 +271,8 @@ def baue(verb=True, runden=5):
             add(P3[k] + np.array([0, 4.0 if 'leiste' in k else 0, 0]), 4.0)
         add(P3['tuerv_oben'], 5.0)
         add(P3['tuerh_oben'], 6.0)
+        # Oberkante der Tuer: zwischen den gemessenen Ecken vorn und hinten stetig
+        add(np.array([(-820, -758, 847), (-900, -763, 847), (-1050, -770, 850.7), (-1200, -776, 855.5)], float), 3.0)
         R7 = lad('linien7')
         X = tri_kurve(R7[('tank_r', 'seite')], R7[('tank_r', 'dreiviertel')], 'seite', 'dreiviertel')
         X = X[~np.isnan(X[:, 0])][:, :3]
@@ -264,7 +321,8 @@ def baue(verb=True, runden=5):
         ug = np.linspace(S_.L.ku[0], S_.L.ku[-1], 60)
         K0 = sp.hstack([S_.L.zeilen(ug, 0 * ug), -S_.U.zeilen(ug, 0 * ug)]) * 3
         GL = S_.L.glatt(500, 26, 60)
-        GU = S_.U.glatt(500, 14, 40)
+        # Ueber der Sicke steigt die Flaeche gleichmaessig an (im Foto ohne dunklen Verlauf), daher quer steif
+        GU = S_.U.glatt(500, 60, 40)
         A = sp.vstack(
             [
                 sp.hstack([sp.diags(QL[:, 3]) @ AL, sp.csr_matrix((len(QL), no))]),
@@ -285,29 +343,41 @@ def baue(verb=True, runden=5):
         r = np.r_[AL @ S_.L.c.ravel() - QL[:, 2], AU @ S_.U.c.ravel() - QU[:, 2]]
         if verb:
             print('Runde', rd, 'Punkte', len(Q), 'rms', np.sqrt((r**2).mean()).round(2), 'max', np.abs(r).max().round(1))
+    S_.setz_ecke()
     S_.bv, S_.bh = bv, bh
     S_.Q = np.c_[np.r_[QL, QU], r]
     return S_
 
 
-def h_voll(S_, u, z, w=95.0):
-    """Flaeche mit Radlaufausstellung"""
+def h_voll(S_, u, z, w=WULST, ring=True):
+    """Flaeche mit Radlaufausstellung. ring=False: ohne den flachen Streifen an der Kante (fuer Normalen daneben)"""
+    u, z = np.broadcast_arrays(np.asarray(u, float), np.asarray(z, float))
     h = S_.basis_h(u, z)
-    p = O(u)
-    x = p[..., 0] + Nn(u)[..., 0] * h
+    x = O(u)[..., 0] + Nn(u)[..., 0] * h
     for b in (S_.bv, S_.bh):
         a, r = b.pol(x, z)
         aa = np.clip(a, b.a0, b.a1)
         re = b.r(aa)
         rho = r - re
-        ex = b.cx + re * np.cos(np.radians(aa))
-        ez = b.cz + re * np.sin(np.radians(aa))
-        ue = ux(ex)
-        A = b.h(aa) - S_.basis_h(ue, ez)
-        si = np.maximum(np.sin(np.radians(aa)), 0.05)
-        wa = np.clip((S_.zs(ue) - 6 - ez) / si, 58, w)
-        h = h + np.where(rho < wa, A * flanke_s(np.maximum(rho, 0), wa), 0)
+        c, si = np.cos(np.radians(aa)), np.sin(np.radians(aa))
+        # Ueberstand am aeusseren Rand des Streifens, damit beide Flaechen dort aufeinandertreffen
+        rl = re + LIPPE
+        A = b.h(aa) - S_.basis_h(u_zu(S_, b.cx + rl * c, b.cz + rl * si), b.cz + rl * si)
+        frei = (S_.zs(ux(b.cx + re * c)) - 6 - (b.cz + re * si)) / np.maximum(si, 0.05)
+        wa = np.maximum(weichmin(frei, w, 16.0), LIPPE + 24)
+        q = (rho - LIPPE) / (wa - LIPPE)
+        h = np.where(q < 1, h + A * wulst(q), h)
+        if ring:
+            h = np.where(rho < LIPPE, b.h(aa), h)
     return h
+
+
+def u_zu(S_, x, z):
+    """Laufmass u der Flaechenpunkte mit gegebenem x und z"""
+    u = ux(x)
+    for _ in range(4):
+        u = ux(x - Nn(u)[..., 0] * S_.basis_h(u, z))
+    return u
 
 
 def radlaufnah(S_, b, u, z, w=95.0):

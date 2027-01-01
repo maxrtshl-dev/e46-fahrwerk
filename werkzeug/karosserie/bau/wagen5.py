@@ -116,9 +116,10 @@ class Wagen5(Wagen4):
     def griff(s):
         L = s.griffloch()
         f = s.fseite
-        c = np.array([ux(-1804.0), 787.0])
-        r = np.array([1.0, 0.97, 0.93, 0.86, 0.74, 0.58, 0.4, 0.2, 0.02])
-        d = np.array([0, 0.6, 2.5, 8, 15, 20, 22.5, 23.5, 24])
+        c = np.array([ux(-1803.0), 784.5])
+        # flache Schale mit kleiner Rundung am Rand
+        r = np.array([1.0, 0.985, 0.965, 0.93, 0.87, 0.78, 0.66, 0.52, 0.36, 0.18, 0.02])
+        d = np.r_[0, 0.35, 15 * (1 - r[2:] ** 2) ** 0.9]
         S_ = []
         for a, b in zip(r, d):
             q = c + (L[:-1] - c) * a
@@ -173,7 +174,7 @@ class Wagen5(Wagen4):
         return V, M, np.where((sg < 0)[:, None], F[:, ::-1], F)
 
     def leiste(s):
-        x = np.linspace(-318, -2500, 170)
+        x = s.leiste_x(170)
         u = ux(x)
         ein = s.leiste_h(x) / 15.5
         H = lambda d, z: ort(u, h_voll(s.se, u, z) + d, z)
@@ -188,19 +189,14 @@ class Wagen5(Wagen4):
             sinn=1,
             netz=12,
         )
-        # an Tuerfugen und Radlauf getrennt
+        # an den Tuerfugen getrennt
         xf = lambda L, z: -np.interp(z, L[np.argsort(L[:, 1])][:, 1], ort(L[np.argsort(L[:, 1])][:, 0], 0 * L[:, 0], 0)[:, 0])
         a1 = float(xf(s.fe.tv, 508.0))
         a2 = float(xf(s.fe.th, 540.0))
-        b = s.se.bh
-        zz = 557 - 14
-        k = np.radians(np.linspace(-15, 90, 200))
-        rr = b.r(np.degrees(k))
-        q = np.argmin(np.abs(b.cz + rr * np.sin(k) - zz))
-        xe = -(b.cx + rr[q] * np.cos(k[q]))
         T = s.teil('lack', 'leiste')
-        for a, e in ((318, a1 - SP), (a1 + SP, a2 - SP), (a2 + SP, min(2499, xe - 1))):
-            blech(T, PF.f, PF.U, PF.V, Polygon([(a, 0), (e, 0), (e, PF.V[-1]), (a, PF.V[-1])]), saum=True, r=1.0, tief=6, nf=PF.n, ohne=lambda p: p[:, 0] > -326)
+        enden = (-x[0], -x[-1])
+        for a, e in ((enden[0], a1 - SP), (a1 + SP, a2 - SP), (a2 + SP, enden[1])):
+            blech(T, PF.f, PF.U, PF.V, Polygon([(a, 0), (e, 0), (e, PF.V[-1]), (a, PF.V[-1])]), saum=True, r=1.0, tief=6, nf=PF.n, ohne=lambda p: (p[:, 0] > x[0] - 20) | (p[:, 0] < x[-1] + 20))
 
     def blinker(s):
         p = s.blinkerform()
@@ -236,129 +232,140 @@ class Wagen5(Wagen4):
         s.beid('spiegelglas', 'spiegel', (V, np.tile(n, (50, 1)), F))
         # Dreieck im Fenster und Fuss
         g = lambda d: (lambda x, z: np.stack([x, s.fensterflaeche(x, z) - d, z], -1))
-        px = lambda q: (lambda X: X[[0, 2]])(plane('seite', np.array([q], float), 1, -712.0)[0])
-        A = px((888.5, 1576))
-        B_ = px((944, 1616.5))
-        C = px((903, 1616))
-        po = Polygon([A, B_, C]).buffer(-4).buffer(4)
-        blech(s.teil('lack', 'dreieck'), g(6.0), np.arange(-1000, -700, 16.0), np.arange(840, 1040, 12.0), po, saum=True, r=3.0, tief=10, um=True)
-        K = s.teil('schwarz', 'dreieck')
-        q = Polygon([px((897, 1613)), px((948, 1616.5)), px((950, 1624)), px((897, 1622))]).buffer(1)
-        blech(K, g(3.0), np.arange(-1000, -700, 16.0), np.arange(820, 1040, 12.0), q, saum=True, r=2.0, tief=10, um=True)
-        X = lambda f, d, k: tri({'front': f, 'dreiviertel': d})[0]
-        a = np.linspace(0, 2 * np.pi, 29)
-        st = [
-            (np.array([-905, -835, 922.0]), 30, 15, 0),
-            (np.array([-895, -812, 912.0]), 30, 15.5, 0),
-            (np.array([-880, -782, 902.0]), 33, 17, 0),
-            (np.array([-868, -757, 895.0]), 42, 20, 0),
-            (np.array([-862, -738, 893.0]), 54, 24, 0),
-            (np.array([-858, -722, 892.0]), 66, 28, 0),
-        ]
-        S_ = []
-        for c, rx, rz, _ in st:
-            e = 0.85
-            S_.append(
-                np.stack(
-                    [
-                        c[0] + rx * np.cos(a),
-                        np.full(29, c[1]) + 0.0 * a,
-                        c[2] + rz * np.sin(a) - 0.45 * rx * np.cos(a) * (c[1] > -800) * np.clip((c[1] + 800) / 70, 0, 1),
-                    ],
-                    1,
-                )
-            )
-        S_ = np.stack(S_)
-        i = np.linspace(0, 5, 21)
-        from scipy.interpolate import CubicSpline as CS
-
-        S_ = CS(np.arange(6), S_, axis=0)(i)
+        X_, Z_ = np.arange(-1000, -700, 12.0), np.arange(820, 1040, 10.0)
+        po = Polygon([(-931, 990), (-733, 852.5), (-917, 857)]).buffer(-4).buffer(4)
+        blech(s.teil('lack', 'dreieck'), g(3.0), X_, Z_, po, saum=True, r=2.0, tief=10)
+        q = Polygon([(-960, 868), (-917, 866), (-738, 856), (-738, 846), (-960, 846)]).buffer(1)
+        blech(s.teil('schwarz', 'dreieck'), g(1.5), X_, Z_, q, saum=True, r=1.5, tief=10)
+        # Arm: waechst mit weicher Kehle aus dem Dreieck und endet im Gehaeuse
+        k = np.array(Polygon([(-916, 936), (-742, 858.5), (-912, 861)]).buffer(-7).buffer(7).exterior.coords)[:-1]
+        m = k.mean(0)
+        a = np.linspace(0, 2 * np.pi, 49)
+        w = np.unwrap(np.arctan2(k[:, 1] - m[1], (k[:, 0] - m[0]) * 0.3))
+        k = k[np.argsort(w % (2 * np.pi))]
+        w = np.sort(w % (2 * np.pi))
+        k = np.stack([np.interp(a, np.r_[w - 2 * np.pi, w, w + 2 * np.pi], np.tile(k[:, i], 3)) for i in (0, 1)], 1)
+        unten = g(2.0)(k[:, 0], k[:, 1])
+        mitte = g(2.0)(np.array([-882.0]), np.array([893.0]))[0]
+        oben = np.array([-908, -842, 928.0]) + np.stack([34 * np.cos(a), 0 * a, 20 * np.sin(a)], 1)
+        t = np.linspace(0, 1, 26)[:, None, None]
+        m0 = (mitte - unten) * 1.5
+        m1 = np.array([-20, -75, 32.0])
+        S_ = (2 * t**3 - 3 * t**2 + 1) * unten + (t**3 - 2 * t**2 + t) * m0 + (3 * t**2 - 2 * t**3) * oben + (t**3 - t**2) * m1
         V, M, F = loft(S_)
-        s.beid('lack', 'spiegelfuss', s.aussen_(V, M, F, np.repeat(S_.mean(1), 29, 0)))
+        s.beid('lack', 'spiegelfuss', s.aussen_(V, M, F, np.repeat(S_.mean(1), 49, 0)))
+
+    def saeulenfuss(s):
+        """Schwarze Blende zwischen A-Saeule, Scheibe und Haubenhinterkante"""
+        y = np.linspace(-728, -660, 8)
+        x = np.interp(y, s.xb[:, 1], s.xb[:, 0]) - 4
+        oben = np.r_[[np.array(SAEULE_V) + [-14, 2, 6]], np.c_[x, y, s.scheibe(x, y)]]
+        h = s.haubenrand
+        unten = np.r_[[np.array(SAEULE_V) + [-2, 0, -3]], h[(h[:, 1] < -660)] + [0, 0, -5]]
+        A, B = gleich(oben, 60), gleich(unten, 60)
+        w = np.linspace(0, 1, 7)[:, None, None]
+        P = A * (1 - w) + B * w - np.array([0, 0, 1.0]) * (2.5 + 14 * w * (1 - w))
+        V, M, F = loft(P)
+        M = np.where(M[:, 2:] < 0, -M, M)
+        s.beid('schwarz', 'saeulenfuss', s.aussen_(V, M, F, V - [0, 0, 100]))
 
     def wasserkasten(s):
         """Schwarze Abdeckung zwischen Haube und Frontscheibe, Wischer"""
         y = np.linspace(-700, 700, 61)
         xb = np.interp(-np.abs(y), s.xb[:, 1], s.xb[:, 0])
-        zb = D.T(xb, y)
-        H = lad('front3d')['haube']
-        hh = s.N.auf('front', n_(lad('linien9')[('haube_h', 'front')], 40))
-        hh = hh[np.argsort(hh[:, 1])]
+        zb = s.scheibe(xb, y)
+        hh = s.haubenrand
         xh = np.interp(-np.abs(y), hh[:, 1], hh[:, 0])
         zh = np.interp(-np.abs(y), hh[:, 1], hh[:, 2])
-        b_ = np.maximum(xh + 25 - xb, 60)
+        b_ = np.maximum(xh + 25 - xb, 40)
         P = np.stack(
             [
                 np.c_[xb - 6, y, zb + 2],
                 np.c_[xb + 0.12 * b_, y, zb - 4],
                 np.c_[xb + 0.3 * b_, y, zb - 14],
-                np.c_[xb + 0.62 * b_, y, np.minimum(zb - 20, zh - 24)],
-                np.c_[xb + b_, y, np.minimum(zb - 24, zh - 28)],
+                np.c_[xb + 0.62 * b_, y, np.minimum(zb - 20, zh - 34)],
+                np.c_[xb + b_, y, np.minimum(zb - 24, zh - 38)],
             ]
         )
         V, M, F = loft(P)
         M = np.where(M[:, 2:] < 0, -M, M)
         T = s.teil('schwarz', 'wasserkasten')
         T.dazu(*s.aussen_(V, M, F, V - [0, 0, 100]))
-        # Wischer: Drehpunkte aus dem Frontfoto
-        for px, ya, yb, l in (((545.0, 1319.0), -1, 1, 560), ((730.0, 1319.0), -1, 1, 520)):
-            C, d = ray('front', np.array([px], float))
-            t = (900 - C[2]) / d[0, 2]
-            Q = C + t * d[0]
-            y0 = Q[1]
-            z = lambda x, y: D.T(x, y)
-            b = lambda y: float(np.interp(-abs(y), s.xb[:, 1], s.xb[:, 0]))
-            p0 = np.array([b(y0) + 34, y0, D.T(b(y0), y0) + 8.0])
-            ye = y0 + 430
-            k = np.linspace(0, 1, 14)
-            Ya = y0 + (ye - y0) * k
-            Xa = np.array([b(q) for q in Ya]) - 6 - 26 * np.sin(np.pi * k * 0.5) * k
-            A = np.c_[Xa, Ya, D.T(Xa, Ya) + 20 - 5 * k]
-            A[0] = p0 + [-4, 0, 14]
-            T = s.teil('schwarz', 'wischer')
-            N = np.tile([0.42, 0, 0.9], (14, 1))
-            T.dazu(*band(A, N, [(-8, -3), (-8, 2), (-5, 4.5), (5, 4.5), (8, 2), (8, -3)]))
-            T.dazu(*drehkoerper([(21, -26), (21, 8), (17, 14), (0.1, 16)], 22, (0.35, 0, 0.93), p0))
-            Yb = np.linspace(max(ye - l * 0.62, -680), min(ye + l * 0.38, 655), 26)
-            Xb = np.array([b(q) for q in Yb]) - 30
-            Bl = np.c_[Xb, Yb, D.T(Xb, Yb)]
-            nb = normale(dach_flaeche, Xb, Yb, 3, 3)
-            nb *= np.sign(nb[:, 2:])
-            T.dazu(*band(Bl + nb * 3, nb, [(-3, -3), (-3, 3), (-6, 5), (-5, 10), (0, 12), (5, 10), (6, 5), (3, 3), (3, -3)]))
-        # Schlitze und Duesen in der Haube
+        s.wischer()
+        s.schlitze()
+
+    def wischer(s):
+        """Flachblattwischer in Ruhelage; Blatt, Halter und Arm aus drei Fotos trianguliert (mm)"""
+        T = s.teil('schwarz', 'wischer')
+        glas = lambda x, y: np.stack([x, y, s.scheibe(x, y)], -1)
+
+        def zug(P, n):
+            P = np.array(P, float)
+            u = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
+            return PchipInterpolator(u, P)(np.linspace(0, u[-1], n))
+
+        def spitz(V, L, skala):
+            k = len(V) // len(L)
+            M = np.repeat(L, k, 0)
+            return M + (V - M) * np.repeat(skala, k)[:, None]
+
+        for blatt, halter, arm in (
+            (
+                [(-618, -687), (-570, -575), (-530, -468), (-500, -350), (-479, -236)],
+                (-528, -462),
+                [(-529, -466, 902), (-511, -408, 907), (-478, -294, 907), (-440, -170, 901), (-404, -46, 893), (-390, -4, 882), (-383, 24, 866), (-380, 36, 846)],
+            ),
+            (
+                [(-482, -190), (-462, -70), (-471, 98), (-490, 230), (-512, 340)],
+                (-472, 98),
+                [(-473, 94, 910), (-475, 136, 913), (-479, 230, 909), (-483, 340, 898), (-486, 452, 883), (-489, 506, 872), (-491, 540, 856), (-492, 556, 838)],
+            ),
+        ):
+            L = zug(blatt, 40)
+            n = normale(glas, L[:, 0], L[:, 1], 3, 3)
+            n *= np.sign(n[:, 2:])
+            L = glas(L[:, 0], L[:, 1])
+            k = np.linspace(0, 1, 40)
+            # Spoilerblatt: unten die Gummilippe, oben flach; zu den Enden hin duenner
+            pr = [(-1.2, 0.5), (-1.6, 5), (-8, 7), (-8.5, 10), (-5, 15), (1, 18.5), (4, 17), (8, 10), (8, 7), (1.6, 5), (1.2, 0.5)]
+            V, M, F = band(L, n, pr)
+            T.dazu(spitz(V, L, 0.42 + 0.58 * np.clip(np.minimum(k, 1 - k) / 0.16, 0, 1) ** 0.5), M, F)
+            i = np.argmin(np.hypot(L[:, 0] - halter[0], L[:, 1] - halter[1]))
+            e = L[i + 1] - L[i - 1]
+            e /= np.linalg.norm(e)
+            R = np.stack([np.cross(e, n[i]), e, n[i]], 1)
+            T.dazu(*kissen(L[i] + 23 * n[i], (25, 54, 33), R, 0.42))
+            A = zug(arm, 44)
+            h = np.tile(n[i], (44, 1))
+            breit = np.interp(np.linspace(0, 1, 44), [0, 0.1, 0.6, 0.8, 1], [0.72, 0.8, 0.95, 1.2, 1.2])
+            V, M, F = band(A, h, [(-7, -5), (-8, -1), (-7, 3), (-4, 5), (0, 5.6), (4, 5), (7, 3), (8, -1), (7, -5)])
+            T.dazu(spitz(V, A, breit), M, F)
+
+    def schlitze(s):
+        """Lufteinlass der Haube: 35 Schlitze laengs, zwei davon tragen die Waschduesen"""
         K = s.teil('schwarz', 'schlitze')
+
+        def treffer(q):
+            C, d = ray('front', np.array([q]))
+            W = C + np.linspace(4800, 5600, 3200)[:, None] * d[0]
+            e = s.N.f(W * [1, 1 if W[1600, 1] < 0 else -1, 1])
+            return W[np.where(e[:-1] * e[1:] <= 0)[0][0]]
+
         zs = []
         for i in range(35):
-            q = (592 + i * (800 - 592) / 34.0, 1340.6)
-            X = s.N.auf('front', np.array([q]), 1 if q[0] < 702 else -1) if 0 else None
-            C, d = ray('front', np.array([q]))
-            y = -0.0
-            t = np.linspace(4800, 5600, 1600)
-            W = C + t[:, None] * d[0]
-            W2 = W * [1, 1 if W[800, 1] < 0 else -1, 1]
-            e = s.N.f(W2)
-            j = np.where(e[:-1] * e[1:] <= 0)[0]
-            if not len(j):
-                continue
-            c = W[j[0]]
+            u = 592 + i * (799 - 592) / 34.0
+            hinten, vorn = treffer((u, 1337.6 - 0.4 * i / 34)), treffer((u, 1342.6 - 0.4 * i / 34))
+            c = (hinten + vorn) / 2
             zs.append(c)
-            a = s.py(c[None] * [1, -1 if c[1] > 0 else 1, 1])[0]
-            sg = 1 if c[1] > 0 else -1
+            auf = lambda p: s.py(p[None] * [1, -1 if p[1] > 0 else 1, 1])[0][0] * s.hk
+            A_ = np.sort([auf(hinten), auf(vorn)])
+            y = np.linspace(c[1] - 4.9, c[1] + 4.9, 3)
+            f = lambda p, y: s.fh(p, y) + (lambda n: n * np.sign(n[..., 2:]))(normale(s.fh, p, y, 3, 3)) * 0.35
+            blech(K, f, np.linspace(A_[0], A_[1], 4), y, None, spieg=False, um=True)
             if i in (4, 30):
-                n = normale(s.fh, np.array([a[0] * s.hk]), np.array([c[1]]), 3, 3)[0]
+                n = normale(s.fh, np.array([auf(c)]), np.array([c[1]]), 3, 3)[0]
                 n *= np.sign(n[2])
-                K.dazu(*drehkoerper([(6.5, -1), (6, 2), (3, 3.4), (0.1, 3.6)], 16, n, c))
-                continue
-            A_ = np.array([a[0] * s.hk - 6.5, a[0] * s.hk + 6.5])
-            blech(
-                K,
-                lambda p, y: s.fh(p, y) + (lambda n: n * np.sign(n[..., 2:]))(normale(s.fh, p, y, 3, 3)) * 0.35,
-                np.linspace(A_[0], A_[1], 3),
-                np.linspace(c[1] - 4.6, c[1] + 4.6, 3),
-                None,
-                spieg=False,
-                um=True,
-            )
+                K.dazu(*drehkoerper([(6.5, -1), (6, 2.5), (3, 4.4), (0.1, 4.6)], 16, n, c))
         s.schlitz = np.array(zs)
 
     def radhaus(s):
@@ -506,11 +513,11 @@ class Wagen5(Wagen4):
 
         def tafel(y_):
             # Vorderkante folgt dem Scheibenfuss, die Flaeche bleibt unter der Scheibe
-            vorn = float(np.interp(-abs(y_), s.xb[:, 1], s.xb[:, 0])) - 34
+            vorn = float(np.interp(-abs(y_), s.xb[:, 1], s.xb[:, 0])) - 62
             x_ = np.interp(x, [-985, -560], [-985, vorn])
             x_ = np.minimum(x_, vorn)
             z_ = z + 22 * np.exp(-(((y_ - 370) / 190) ** 2)) * np.interp(x, [-985, -880, -700, -560], [0, 1, 0.6, 0])
-            dach_ = D.T(x_[:4], np.full(4, y_)) - 30
+            dach_ = s.scheibe(x_[:4], np.full(4, y_)) - 38
             z_[:4] = np.minimum(z_[:4], np.where(np.isfinite(dach_), dach_, z_[:4]))
             return np.c_[x_, np.full(8, y_), z_]
 
@@ -567,9 +574,9 @@ if __name__ == '__main__':
         'seite',
         'rahmen',
         'dach',
+        'haube',
         'scheiben',
         'fenster',
-        'haube',
         'schuerze',
         'nieren',
         'scheinwerfer',
@@ -583,6 +590,7 @@ if __name__ == '__main__':
         'blinker',
         'spiegel_',
         'wasserkasten',
+        'saeulenfuss',
         'radhaus',
         'rumpf',
         'innenraum',

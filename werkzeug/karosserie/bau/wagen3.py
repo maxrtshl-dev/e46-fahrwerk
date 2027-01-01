@@ -559,7 +559,7 @@ if __name__ == '__main__':
 
     t = time.time()
     w = Wagen3()
-    for k in ('seite', 'rahmen', 'dach', 'scheiben', 'fenster', 'haube', 'schuerze', 'nieren', 'scheinwerfer'):
+    for k in ('seite', 'rahmen', 'dach', 'haube', 'scheiben', 'fenster', 'schuerze', 'nieren', 'scheinwerfer'):
         getattr(w, k)()
         print(k, round(time.time() - t, 1), end=' ')
     schreibe(w.T, (sys.argv + [S + '/roh.bin'])[1])

@@ -181,7 +181,8 @@ class Wagen2(Wagen):
         return ganz
 
     def scheiben(s):
-        I = s.ra.I_
+        R = s.ra
+        I = R.I_
         o = D.auf_T('front', n_(lad('linien8')[('ws_o', 'front')], 40))
         o = o[np.argsort(o[:, 1])]
         o = o[(o[:, 1] <= 0) & (o[:, 1] > -520)]
@@ -193,18 +194,41 @@ class Wagen2(Wagen):
             m = (lo + hi) / 2
             h = D.T(m, yb) > flach
             lo, hi = np.where(h, m, lo), np.where(h, hi, m)
-        xb = np.c_[gaussian_filter1d(lo, 1.5, mode='nearest'), yb]
-        s.xb = xb
-        A = I[(I[:, 0] >= -1236) & (I[:, 0] < xb[0, 0] - 3)]
-        ring = np.r_[A[:, :2] + [0, 5], o[:, :2] + [5, 0], [(o[-1, 0] + 5, 0)], xb[::-1]]
+        # Die Messung der Scheibe endet hier; sie laeuft gerade weiter, bis sie hinter der Haubenkante verschwindet
+        k = np.c_[gaussian_filter1d(lo, 1.5, mode='nearest'), yb]
+        kz = D.T(k[:, 0], yb)
+        st = (D.T(k[:, 0] - 20, yb) - D.T(k[:, 0] - 90, yb)) / 70
+        h = s.haubenrand
+        zu = np.interp(yb, h[:, 1], h[:, 2]) - 18
+        s.xb = np.c_[gaussian_filter1d(k[:, 0] + (zu - kz) / st, 1.5, mode='nearest'), yb]
+        # seitlich woelbt sie sich bis auf die Kante der A-Saeule herunter
+        J = R.I[R.I[:, 0] > -1236]
+        J = J[np.argsort(J[:, 0])]
+
+        def gerade(x, y):
+            q = -np.abs(y)
+            xk, zk, sk = (np.interp(q, yb, v) for v in (k[:, 0], kz, st))
+            return np.where(x < xk, D.T(x, y), zk + sk * (x - xk))
+
+        e = (gerade(J[:, 0], J[:, 1]) - J[:, 2]) * weich((J[:, 0] + 900) / 160)
+
+        def scheibe(x, y):
+            x, y = np.broadcast_arrays(np.asarray(x, float), np.asarray(y, float))
+            d = np.abs(np.interp(x, J[:, 0], J[:, 1])) - np.abs(y)
+            return gerade(x, y) - np.interp(x, J[:, 0], e) * np.clip(1 - d / 110, 0, 1) ** 2
+
+        s.scheibe = scheibe
+        flaeche = lambda x, y: np.stack([x, y, scheibe(x, y)], -1)
+        A = R.I[(R.I[:, 0] >= -1236) & (R.I[:, 0] < SAEULE_V[0] - 2)]
+        ring = np.r_[A[:, :2] + [0, 5], o[:, :2] + [5, 0], [(o[-1, 0] + 5, 0)], s.xb[::-1]]
         poly = Polygon(ring).buffer(0)
         poly = max(_r(poly), key=lambda q: q.area)
         ganz = unary_union([poly, Polygon(np.array(poly.exterior.coords) * [1, -1]).buffer(0)]).buffer(0.5).buffer(-0.5)
         s.ws = ganz
-        f = lambda x, y: dach_flaeche(x, y) - [0, 0, 2.0]
+        f = lambda x, y: flaeche(x, y) - [0, 0, 2.0]
         X = np.arange(-1275, -320, 22.0)
         Y = np.linspace(-740, 740, 67)
-        inn = ganz.buffer(-28).buffer(-14).buffer(14)
+        inn = ganz.buffer(-28).buffer(-75).buffer(75)
         T = s.teil('glas', 'frontscheibe')
         blech(T, f, X, Y, inn, spieg=False)
         K = s.teil('schwarzglas', 'frontscheibe')
@@ -219,8 +243,9 @@ class Wagen2(Wagen):
             N *= np.sign(N[:, 2:])
             G.dazu(*band(P, N, [(-b, -3), (-b * 0.7, h * 0.7), (0, h), (b * 0.7, h * 0.7), (b, -3)], True))
 
-        dichtung(ganz, dach_flaeche)
+        dichtung(ganz, flaeche)
         # Heckscheibe
+        f = lambda x, y: dach_flaeche(x, y) - [0, 0, 2.0]
         H = I[(I[:, 0] < -2508) & (I[:, 0] > -3088)]
         hu = np.array([(-3135, -560), (-3180, -450), (-3225, -300), (-3255, -150), (-3265, 0)], float)
         ring = np.r_[s.ho[::-1] + [-5, 0], H[:, :2] + [0, 6], hu]
@@ -285,19 +310,28 @@ class Wagen2(Wagen):
             return np.stack([x, s.fensterflaeche(x, z) + 1.5 + 4 * np.clip(1 - t / 6, 0, 1), z], -1)
 
         fx, fz = np.arange(-2780, -690, 12.0), np.arange(830, 1300, 12.0)
+        # An der Bruestung gibt es keinen Rahmen: dort laeuft das Glas bis unter die Schachtleiste
+        tiefer = unary_union([po, *(Polygon(np.array(po.exterior.coords) - [0, d]).buffer(0) for d in (20, 40, 60))]).buffer(0)
+        innen_ = lambda d: tiefer.buffer(-d).intersection(po.buffer(-2))
         blech(K, leiste, fx, fz, po.buffer(2.5).difference(po.buffer(-3.5)), nf=lambda x, z: normale(ff(1.5), x, z))
-        blech(K, ff(1.5), fx, fz, po.buffer(-3.5).difference(po.buffer(-19)), saum=True, r=1.5, tief=9, ohne=lambda p: distance(aus, shp_points(p[:, [0, 2]])) < 10)
-        bs = Polygon([(-1893, 1300), (-1958, 860), (-2042, 860), (-1990, 1300)])
-        bs = Polygon([(-1846, 1290), (-1928, 860), (-2030, 860), (-1948, 1290)])
-        s.bs = bs
-        gl = po.buffer(-17)
+        blech(K, ff(1.5), fx, fz, po.buffer(-3.5).difference(innen_(19)), saum=True, r=1.5, tief=9, ohne=lambda p: distance(aus, shp_points(p[:, [0, 2]])) < 10)
+        # B-Saeule aus Seiten- und Dreiviertelfoto: Dichtung zwischen Tuer- und Seitenscheibe, dahinter
+        # das schwarze Feld am vorderen Rand der Seitenscheibe. Beides lehnt sich nach hinten
+        dv = lambda z: np.interp(z, [840, 888, 1070, 1247, 1300], [-1886, -1897, -1947, -1982, -1992])
+        dh = lambda z: np.interp(z, [840, 888, 1070, 1247, 1300], [-1912, -1923, -1973, -2009, -2019])
+        fh = lambda z: np.interp(z, [840, 895, 1065, 1230, 1300], [-2016, -2024, -2062, -2092, -2104])
+        zz = np.linspace(840, 1300, 24)
+        zug = lambda a, b: Polygon(np.r_[np.c_[a(zz), zz], np.c_[b(zz), zz][::-1]])
+        gl = innen_(17)
+        fug = zug(dv, dh)
+        feld = zug(lambda z: dh(z) + 8, fh)
         T = s.teil('glas', 'seite')
-        fug = LineString([(-1838, 1300), (-1924, 850)]).buffer(5)
-        blech(T, ff(9.0), X, Z, gl.difference(bs.buffer(0.2)).difference(fug))
-        K = s.teil('schwarzglas', 'bsaeule')
-        blech(K, ff(7.0), X, Z, gl.intersection(bs).difference(fug))
+        blech(T, ff(9.0), X, Z, gl.difference(fug.buffer(-1.5)))
+        K = s.teil('schwarz', 'bsaeule')
+        blech(K, ff(12.5), X, Z, gl.intersection(feld))
         G = s.teil('gummi', 'fensterfuge')
-        blech(G, ff(11.0), X, Z, gl.intersection(fug.buffer(6)))
+        wg = lambda x, z: 9.0 - 7.5 * np.sqrt(np.clip(1 - ((x - (dv(z) + dh(z)) / 2) / 13.0) ** 2, 0, 1))
+        blech(G, lambda x, z: np.stack([x, s.fensterflaeche(x, z) + wg(x, z), z], -1), np.arange(-2060, -1860, 4.0), Z, gl.intersection(fug))
         # Schachtleiste an der Bruestung, hinten bis in die Ecke
         x = np.linspace(-700, oben[0, 0] + 4, 64)
         u = ux(x)
@@ -306,9 +340,9 @@ class Wagen2(Wagen):
         m = (x < oben[-1, 0] + 18) & (x > oben[0, 0] - 4)
         K = s.teil('schwarz', 'schacht')
         a = Pk[m]
-        h = 16 - 9 * np.clip(1 - (x[m] - oben[0, 0]) / 40, 0, 1) ** 2
+        h = 9 - 3 * np.clip(1 - (x[m] - oben[0, 0]) / 40, 0, 1) ** 2
         b = np.c_[x[m], s.fensterflaeche(x[m], a[:, 2] + h) + 4, a[:, 2] + h]
-        c = (a + b) / 2 + [0, -3, 5]
+        c = (a + b) / 2 + [0, -2, 3]
         Sx = np.stack([a + [0, 1, -4], a + [0, 0, 1.5], c, b, b + [0, 9, -2]], 1)
         V, M, F = loft(Sx)
         M = np.where((M[:, 1:2] > 0), -M, M)
@@ -320,7 +354,6 @@ class Wagen2(Wagen):
 
     def haube(s):
         N = s.N
-        f = N.P
         F3 = lad('front3d')
         ph = lambda X: np.degrees(np.arctan2(X[:, 2], X[:, 0] - NM.XA))
 
@@ -329,14 +362,32 @@ class Wagen2(Wagen):
 
         s.py = py
         H = F3['haube']
-        H = np.r_[[(-611, -731, 855)], H[H[:, 0] > -560]]
+        H = np.r_[[HAUBENECK], H[H[:, 0] > -560]]
         H = glattlinie(H, 120, 3)
+        # Die Haubenflaeche trifft die gemessene Seitenfuge bis auf die hintere Ecke: Rest am Rand ausgleichen
+        a = ph(H)
+        rad = lambda X: np.hypot(X[..., 0] - NM.XA, X[..., 2])
+        m = a > 60
+        e = (rad(H) - rad(N.P(a, H[:, 1])))[m]
+        i = np.argsort(a[m])
+        ya = np.abs(H[:, 1])[m][i]
+
+        def f(w, y):
+            X = N.P(w, y)
+            d = np.interp(w, a[m][i], e[i], left=0) * np.clip(1 - (np.interp(w, a[m][i], ya) - np.abs(y)) / 170, 0, 1.1) ** 2
+            return X + (d / rad(X))[..., None] * (X - [NM.XA, 0, 0]) * [1, 0, 1]
+
         lo = F3['licht_o']
         lo = lo[2:-14]
         fc = F3['fuge_c']
         hh = N.auf('front', n_(lad('linien9')[('haube_h', 'front')], 40))
         hh = hh[np.argsort(hh[:, 1])]
         hh = hh[hh[:, 1] <= 0]
+        # Hinterkante: im Frontfoto streifend gesehen und daher nach hinten unsicher, an der Ecke gemessen
+        k = np.clip((-640 - hh[:, 1]) / 60, 0, 1)
+        hh[:, 0] = np.maximum(hh[:, 0], HAUBENECK[0] + 6 * (1 - k))
+        hh = np.r_[[H[0] + [0.5, 1, 0]], hh[hh[:, 1] > H[0, 1] + 20]]
+        s.haubenrand = np.c_[hh[:, :2], f(ph(hh), hh[:, 1])[:, 2]]
         # innere Lampenkante bis zur Stossfaengerfuge: aus der Fotokante licht_o Ende -> Fuge
         c1 = py(H)
         c2 = py(lo)
@@ -352,7 +403,7 @@ class Wagen2(Wagen):
         # in fast laengentreue Koordinaten: Winkel*17 -> mm
         k = 17.0
         q = lambda p, sg=1: Polygon(np.array(p.exterior.coords) * [k, sg]).buffer(0)
-        ganz = unary_union([q(po), q(po, -1)]).buffer(0.6).buffer(-0.6).buffer(-2.2)
+        ganz = unary_union([q(po), q(po, -1)]).buffer(0.6).buffer(-0.6).buffer(-1.7)
         s.hpoly = ganz
         s.hk = k
         g = lambda a, y: f(a / k, y)
@@ -383,7 +434,7 @@ if __name__ == '__main__':
 
     t = time.time()
     w = Wagen2()
-    for k in ('seite', 'rahmen', 'dach', 'scheiben', 'fenster', 'haube'):
+    for k in ('seite', 'rahmen', 'dach', 'haube', 'scheiben', 'fenster'):
         getattr(w, k)()
         print(k, round(time.time() - t, 1))
     schreibe(w.T, (sys.argv + [S + '/roh.bin'])[1])

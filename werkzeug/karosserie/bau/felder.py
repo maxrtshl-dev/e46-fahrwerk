@@ -83,7 +83,7 @@ class Felder:
         )
         s.tv = glattlinie(uz(V), 80, 2)
         s.th = glattlinie(uz(H), 80, 2)
-        s.haube = uz(np.r_[[(-611, -731, 855)], F['haube'][F['haube'][:, 0] > -560]])
+        s.haube = uz(np.r_[[HAUBENECK], F['haube'][F['haube'][:, 0] > -560]])
         s.haube = glattlinie(s.haube, 120, 3)
         # Scheinwerfer aussen: vom Haubenende um die Ecke nach unten
         s.licht = uz(

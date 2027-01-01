@@ -29,6 +29,7 @@ def glattlinie(L, n=400, s=12):
 
 
 R8 = lade('linien8')
+FUSS = -742.0  # x, ab dem die A-Saeule nach vorn die Scheibe verlaesst
 
 
 def innen():
@@ -69,8 +70,8 @@ def aussen(se):
     """aeussere Leitkurve O auf der Fensterflaeche innerhalb des Rahmens, hinten auf der Schulter"""
     K = np.array(
         [
-            (-690, 846),
-            (-780, 890),
+            (SAEULE_H[0], SAEULE_H[2] + 1.5),
+            (-780, 896),
             (-900, 972),
             (-1020, 1050),
             (-1150, 1122),
@@ -88,6 +89,7 @@ def aussen(se):
         float,
     )
     y = -D.G(K[:, 0], K[:, 1])
+    y += (SAEULE_H[1] - y[0]) * np.clip((K[:, 0] + 900) / 196, 0, 1)
     A = np.c_[K[:, 0], y, K[:, 1]]
     x = np.array([-2820, -2920, -3040, -3170, -3300, -3430, -3530, -3590])
     u = ux(x)
@@ -98,7 +100,7 @@ def aussen(se):
 
 class Rahmen:
     PA = [
-        (-690, 846),
+        (SAEULE_H[0], 851),
         (-900, 972),
         (-1150, 1122),
         (-1330, 1192),
@@ -116,7 +118,7 @@ class Rahmen:
         (-3590, None),
     ]
     PI = [
-        (-585, None),
+        (SAEULE_V[0], None),
         (-815, None),
         (-1075, None),
         (-1262, None),
@@ -139,6 +141,10 @@ class Rahmen:
         O_ = aussen(se)
         I_ = innen()
         s.O_, s.I_ = O_, I_
+        # Am Fuss loest sich die Saeule von der Scheibe und laeuft gerade auf den Kotfluegel zu
+        I_ = I_[I_[:, 0] < FUSS]
+        k = np.linspace(0, 1, 40)[:-1, None]
+        I_ = np.r_[(np.array(SAEULE_V) + [0, 0, 1.5]) * (1 - k) + I_[0] * k, I_]
         t = np.linspace(0, 1, len(s.PA))
         lo = [np.argmin(np.abs(O_[:, 0] - p[0])) for p in s.PA]
         li = [np.argmin(np.abs(I_[:, 0] - p[0])) for p in s.PI]
@@ -174,7 +180,7 @@ class Rahmen:
         nO /= np.linalg.norm(nO, axis=1, keepdims=True)
         s.nO = gaussian_filter1d(nO, 10, axis=0, mode='nearest')
         x, y = s.I[:, 0], s.I[:, 1]
-        xe = np.maximum(x, -3080)
+        xe = np.clip(x, -3080, FUSS)
         Tx = (D.T(xe + e, y) - D.T(xe - e, y)) / (2 * e)
         Ty = (D.T(xe, y + e) - D.T(xe, y - e)) / (2 * e)
         w = np.clip((-x - 3010) / 140, 0, 1)

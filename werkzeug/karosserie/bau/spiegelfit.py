@@ -121,11 +121,11 @@ def rest(p):
     for k, (L, n) in O_.items():
         q = proj('front' if k == 'frontL' else k, P * ([1, -1, 1] if k == 'frontL' else [1, 1, 1]))
         s = (q @ n.T).max(0)
-        o.append((s - (L * n).sum(1)) * (1.0 if k != 'seite' else 1.0))
+        o.append((s - (L * n).sum(1)) * (0.4 if k == 'frontL' else 1.0))
     q = np.array(p)
     q0 = P0
     g = np.r_[
-        q[3] * 20,
+        (q[3] - KY) * 200,
         q[4] * 20,
         (q[6] - q0[6]) * 0.02,
         (q[7] - q0[7]) * 0.02,
@@ -138,7 +138,10 @@ def rest(p):
     return np.r_[np.concatenate(o), g]
 
 
-P0 = np.array([-975.0, -885, 935, 0, 0, 140, 0, 0, 2, 2.2, 88, 52, 2.3, 95, 52, 0, 0], float)
+# Das Glas schaut nach hinten und leicht zum Fahrer: aussen liegt der Rand weiter hinten.
+# Aus den Umrissen allein ist das nicht zu sehen, im Seitenfoto ist vom Glas nichts zu erkennen.
+KY = 0.17
+P0 = np.array([-975.0, -885, 935, KY, 0, 140, 0, 0, 2, 2.2, 88, 52, 2.3, 95, 52, 0, 0], float)
 
 
 def form_lade():

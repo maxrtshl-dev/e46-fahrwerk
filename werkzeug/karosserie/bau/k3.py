@@ -3,6 +3,11 @@ from spur import *
 from scipy.interpolate import BSpline
 from scipy.optimize import least_squares
 
+# Fuss der A-Saeule rechts, aus vier Fotos trianguliert (Rest unter 1,5 Bildpunkten)
+SAEULE_H = (-704.0, -752.0, 850.5)  # hintere untere Ecke der Saeule
+SAEULE_V = (-636.0, -729.5, 850.0)  # vordere untere Ecke
+HAUBENECK = (-612.0, -727.0, 849.0)
+
 
 def basis(x, a, b, k):
     # k innere Abschnitte, kubisch, geklemmt
