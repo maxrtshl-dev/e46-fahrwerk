@@ -15,7 +15,13 @@ import type { Focus, Insets, StageHandle, Tag } from "./Stage";
 /** ?leicht: weniger Lichtproben, für sehr schwache Geräte und automatische Tests. */
 const LIGHT = new URLSearchParams(window.location.search).has("leicht");
 const calm = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-const dpr = () => Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+const coarse = () => window.matchMedia("(pointer: coarse)").matches;
+/** Bildpunkte je Bildschirmpunkt: so fein, wie das Gerät zeigt, begrenzt durch die Bildpunkte im Ganzen. */
+const density = (w: number, h: number, budget: number) => Math.min(3, Math.max(1, window.devicePixelRatio || 1), Math.max(1, Math.sqrt(budget / Math.max(1, w * h))));
+/** So viele Bildpunkte rechnet die Bühne im Stand höchstens, und mit so vielen beginnt sie in Bewegung. */
+const BUDGET = { phone: 3.9e6, large: 6.2e6, tight: 1.9e6, moving: { coarse: 1.1e6, fine: 2.2e6 } } as const;
+/** In Bewegung nie gröber als so viele Bildpunkte je Bildschirmpunkt. */
+const COARSEST = 1.1;
 
 const START: Pose = { az: -40, el: 5, zoom: 1 };
 /** Feste Ansichten für das Menü. */
@@ -60,7 +66,10 @@ export const CarView = forwardRef<CarViewHandle, Props>(function CarView({ place
   const gl = useRef<THREE.WebGLRenderer | null>(null);
   const orbit = useRef(new Orbit(calm() ? START : { az: -78, el: 5, zoom: 0.9 }));
   const raf = useRef(0);
-  const pace = useRef({ last: 0, mean: 12, n: 0 });
+  /** Bildfolge beim Drehen: Mittel in ms, Bilder seit der letzten Änderung, feinste Stufe, die zuletzt flüssig lief. */
+  const pace = useRef({ last: 0, mean: 16, n: 0, most: 1 });
+  const budget = useRef<number>(BUDGET.large);
+  const refit = useRef<() => void>(() => {});
   const [ready, setReady] = useState(false);
   const [shown, setShown] = useState(false);
   const latest = useRef({ insets, focus, dims, state, measures });
@@ -163,6 +172,8 @@ export const CarView = forwardRef<CarViewHandle, Props>(function CarView({ place
   const loop = useCallback(() => {
     if (raf.current) return;
     pace.current.last = 0;
+    // Jede neue Bewegung darf es wieder etwas feiner versuchen
+    pace.current.most = Math.min(1, pace.current.most * 1.04);
     const tick = (now: number) => {
       raf.current = 0;
       const s = stage.current;
@@ -171,12 +182,26 @@ export const CarView = forwardRef<CarViewHandle, Props>(function CarView({ place
       const p = pace.current;
       const moving = orbit.current.step(now);
       if (moving) {
-        // Bildfolge messen und die Auflösung danach richten
-        if (p.last) {
-          p.mean += (Math.min(80, now - p.last) - p.mean) * 0.12;
-          if (++p.n > 10) {
-            if (p.mean > 24 && s.scale > 0.5) [s.scale, p.n] = [Math.max(0.5, s.scale * 0.82), 0];
-            else if (p.mean < 13 && s.scale < 1) [s.scale, p.n] = [Math.min(1, s.scale * 1.12), 0];
+        // Bildfolge messen und die Auflösung danach richten, in beide Richtungen
+        if (p.last && !s.lighting) {
+          p.mean += (Math.min(90, now - p.last) - p.mean) * 0.12;
+          const low = Math.min(1, COARSEST / s.pixel);
+          if (++p.n > 14) {
+            if (p.mean > 23) {
+              if (s.scale > low) {
+                p.most = s.scale * 0.95;
+                s.scale = Math.max(low, s.scale * Math.max(0.78, Math.sqrt(17 / p.mean)));
+                [p.n, p.mean] = [0, 17];
+              } else if (p.mean > 36 && budget.current > BUDGET.tight) {
+                // Selbst grob zu langsam: auch das fertige Bild wird kleiner
+                budget.current = BUDGET.tight;
+                [p.n, p.mean] = [0, 17];
+                refit.current();
+              }
+            } else if (p.mean < 18.6 && s.scale < Math.min(1, p.most)) {
+              s.scale = Math.min(1, p.most, s.scale * 1.08);
+              p.n = 0;
+            }
           }
         }
         p.last = now;
@@ -202,8 +227,8 @@ export const CarView = forwardRef<CarViewHandle, Props>(function CarView({ place
         const { insets: i } = w;
         const crop = open ? { x: i.left, y: i.top * 0.5, width: w.width - i.left - i.right, height: w.height - i.top * 0.5 - i.bottom } : { x: 0, y: 0, width: PRINT.width, height: PRINT.height };
         // Nicht größer, als das Gerät ohnehin stemmt
-        const most = window.matchMedia("(pointer: coarse)").matches ? 2.2e6 : 4e6;
-        const k = Math.min(Math.max(dpr(), (open ? 1500 : 2400) / crop.width), Math.sqrt(most / (view.width * view.height)));
+        const most = coarse() ? 2.2e6 : 4e6;
+        const k = Math.min(Math.max(density(1, 1, 9), (open ? 1500 : 2400) / crop.width), Math.sqrt(most / (view.width * view.height)));
         const was = [s.width, s.height, s.pixel] as const;
         const size = (pw: number, ph: number, pixel: number, v: Window) => {
           r.setSize(pw, ph, false);
@@ -213,7 +238,7 @@ export const CarView = forwardRef<CarViewHandle, Props>(function CarView({ place
         };
         // Alles in einem Zug: auf dem Bildschirm ist davon nichts zu sehen
         size(Math.round(view.width * k), Math.round(view.height * k), k, view);
-        for (let n = 0; n < 24 && s.frame(); n++);
+        for (let n = 0; n < 60 && s.frame(); n++);
         const shot = compose(el, view, crop, caption ?? null, open ? box.current : null);
         size(...was, w);
         s.frame();
@@ -244,7 +269,9 @@ export const CarView = forwardRef<CarViewHandle, Props>(function CarView({ place
     }
     r.setPixelRatio(1);
     gl.current = r;
-    const coarse = window.matchMedia("(pointer: coarse)").matches;
+    const phone = coarse();
+    const small = Math.min(window.innerWidth, window.innerHeight) < 600;
+    budget.current = build > 0 || LIGHT ? BUDGET.tight : phone && small ? BUDGET.phone : BUDGET.large;
     // Das große Rundumbild braucht rund 80 MB Grafikspeicher; ging der schon einmal verloren, reicht das kleine
     const memory = (navigator as { deviceMemory?: number }).deviceMemory ?? 8;
     const wide = !LIGHT && build === 0 && memory >= 4 && r.capabilities.maxTextureSize >= 8192;
@@ -252,7 +279,7 @@ export const CarView = forwardRef<CarViewHandle, Props>(function CarView({ place
     Promise.all([loadBody(), findScenery(wide), cap])
       .then(([body, scenery, badge]) => {
         if (off) return;
-        stage.current = new CarStage(r, body, { place: first.current, scenery, ...(LIGHT ? { steps: 6, shadow: 512, showAfter: 2, still: 2, samples: 0, detail: 0.3, mirror: 0.2 } : { steps: coarse ? 72 : 96, shadow: coarse ? 1024 : 1536 }) });
+        stage.current = new CarStage(r, body, { place: first.current, scenery, ...(LIGHT ? { steps: 6, shadow: 512, showAfter: 2, still: 8, detail: 0.3, mirror: 0.2 } : { steps: phone ? 72 : 96, shadow: phone ? 1024 : 1536 }) });
         if (badge) stage.current.setCap(badge);
         setReady(true);
       })
@@ -297,16 +324,19 @@ export const CarView = forwardRef<CarViewHandle, Props>(function CarView({ place
       const w = win();
       const s = stage.current;
       if (!w || !w.width || !s || !gl.current) return;
-      const d = dpr();
+      const d = density(w.width, w.height, budget.current);
       const [pw, ph] = [Math.round(w.width * d), Math.round(w.height * d)];
       if (pw !== s.width || ph !== s.height) {
         gl.current.setSize(pw, ph, false);
         s.setSize(pw, ph);
         s.pixel = d;
+        s.scale = Math.min(1, Math.max(COARSEST / d, Math.sqrt((coarse() ? BUDGET.moving.coarse : BUDGET.moving.fine) / (pw * ph))));
+        pace.current.most = 1;
       }
       s.setView(orbit.current.view(w));
       loop();
     };
+    refit.current = fit;
     fit();
     const ro = new ResizeObserver(fit);
     ro.observe(box.current!);

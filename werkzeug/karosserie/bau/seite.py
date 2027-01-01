@@ -6,6 +6,7 @@ from scipy.ndimage import gaussian_filter1d
 
 VL = 480.0
 VU = 150.0
+STUFE = 4.5  # Höhe des Absatzes unter der Sicke, in den Fotos die dunkle Linie über die ganze Seite
 SIL_D = [
     (200, 1412),
     (196, 1422),
@@ -74,7 +75,7 @@ class Seite:
                 5150,
                 5230,
             ],
-            np.r_[0, 60, 130, 210, 290, 360, 410, 445, 465, 480],
+            np.r_[0, 14, 30, 50, 80, 120, 170, 230, 290, 345, 400, 440, 480],
         )
         s.U = Netz(
             np.r_[
@@ -91,10 +92,11 @@ class Seite:
                 5150,
                 5230,
             ],
-            np.r_[0, 40, 80, 115, 150],
+            np.r_[0, 25, 50, 80, 115, 150],
         )
-        s.zs_x = None
         s.ecke_h = None
+        s.licht = lad('seitenlicht')
+        s.tief = s.licht['absatz']
 
     # Hoehenlinien
     def setz_linien(s, hs):
@@ -104,7 +106,8 @@ class Seite:
         cr = np.r_[R2[('sicke1', 'seite')], R2[('sicke2', 'seite')]]
         X, u = auf_h('seite', cr, lambda u, z: hs(u))
         i = np.argsort(u)
-        s.zs = glatt1d(u[i], X[i, 2], 14, lam=3e4, rand=(720, 5230))
+        # Nachgezogen ist die Mitte der dunklen Linie, zs ist die Oberkante des Absatzes
+        s.zs = glatt1d(u[i], X[i, 2] + STUFE / 2, 14, lam=3e4, rand=(720, 5230))
         tb = R2[('tb', 'seite')]
         X, u = auf_h('seite', tb, lambda u, z: hs(u) - 6)
         i = np.argsort(u)
@@ -129,6 +132,28 @@ class Seite:
         f = PchipInterpolator(k, e)
         s.zo = lambda u: zo(u) + np.where((u > k[0]) & (u < k[-1]), f(np.clip(u, k[0], k[-1])), 0)
 
+    def neigung(s, u):
+        """Bedingungen an die Steigung der Fläche, aus dem Helligkeitsverlauf im Lack gerechnet.
+        Licht und Querschnitt sind gemeinsam an drei Fotos angepasst; an beiden Türfugen stimmt das Ergebnis mit
+        der dort direkt gemessenen Tiefe auf 1 bis 3 mm überein. Zeilen: (u, v, dh/dv) für unten und oben"""
+        d = s.licht
+        x = O(u)[:, 0]
+        k = np.array(d['x'])
+        b = [s.bv, s.bh]
+        unten, oben = [], []
+        for v, w, aus in ((np.array(d['unten']), np.array(d['neigung_unten']), unten), (np.array(d['oben']), np.array(d['neigung_oben']), oben)):
+            g = np.sort(np.r_[v, (v[1:] + v[:-1]) / 2])
+            for a, xa in zip(u, x):
+                n = np.interp(g, v, [np.interp(xa, k, q) for q in w])
+                hoch = float(s.zs(a) - s.zu(a)) / VL if aus is unten else float(s.zo(a) - s.zs(a)) / VU
+                for vi, ni in zip(g, n):
+                    z = float(s.zs(a)) + (-vi * hoch if aus is unten else vi)
+                    if any(np.hypot(xa - c.cx, z - c.cz) < c.r(90) + 60 for c in b) or (aus is oben and vi > VU * hoch - 6):
+                        continue
+                    t = np.tan(np.radians(ni)) * hoch
+                    aus.append((a, vi, t, hoch) if aus is unten else (a, vi / hoch, -t, hoch))
+        return np.array(unten), np.array(oben)
+
     def setz_ecke(s):
         """Oberkante am Fuss der A-Saeule seitlich auf die gemessenen Punkte ziehen, nach unten auslaufend"""
         m = ECKE[:, 1] < 0
@@ -139,6 +164,11 @@ class Seite:
         f = PchipInterpolator(np.r_[q[0], u.min() - 110, u[i], u.max() + 130, q[-1]], np.r_[0, 0, e, 0, 0])
         # rund statt geknickt, sonst zeichnen sich die Stuetzpunkte in der Spiegelung ab
         s.ecke_h = CubicSpline(q, gaussian_filter1d(f(q), 11 / (q[1] - q[0])))
+
+    def absatz(s, u):
+        """So weit springt das Blech unter der Sicke zurück; nach vorn läuft der Absatz aus"""
+        a = np.clip((np.asarray(u, float) - 900) / 160, 0, 1)
+        return s.tief * a * a * (3 - 2 * a)
 
     def vL(s, u, z):
         return (s.zs(u) - z) / (s.zs(u) - s.zu(u)) * VL
@@ -325,19 +355,33 @@ def baue(verb=True, runden=5):
         AU = S_.U.zeilen(QU[:, 0], np.clip(S_.vU(QU[:, 0], QU[:, 1]), 0, VU))
         ug = np.linspace(S_.L.ku[0], S_.L.ku[-1], 60)
         K0 = sp.hstack([S_.L.zeilen(ug, 0 * ug), -S_.U.zeilen(ug, 0 * ug)]) * 3
-        GL = S_.L.glatt(500, 26, 60)
-        # Ueber der Sicke steigt die Flaeche gleichmaessig an (im Foto ohne dunklen Verlauf), daher quer steif
-        GU = S_.U.glatt(500, 60, 40)
+        # Hinter dem vorderen Radlauf geben die Neigungen die Form vor, davor muss die Flaeche von selbst glatt sein
+        steif = lambda a, b: lambda u: np.interp(u, [ux(150), ux(-450)], [a, b])
+        GL = S_.L.glatt(500, steif(26, 6), 60)
+        GU = S_.U.glatt(500, steif(60, 8), 40)
+        nu, no_ = S_.neigung(ux(np.arange(-3300, -290, 75.0)))
+        sg = 0.02  # Unsicherheit der Neigung, rund 1 Grad
+        NL = sp.diags(1 / (sg * nu[:, 3])) @ S_.L.zeilen(nu[:, 0], nu[:, 1], 0, 1)
+        NU = sp.diags(1 / (sg * no_[:, 3])) @ S_.U.zeilen(no_[:, 0], no_[:, 1], 0, 1)
         A = sp.vstack(
             [
                 sp.hstack([sp.diags(QL[:, 3]) @ AL, sp.csr_matrix((len(QL), no))]),
                 sp.hstack([sp.csr_matrix((len(QU), nl)), sp.diags(QU[:, 3]) @ AU]),
                 K0,
+                sp.hstack([NL, sp.csr_matrix((NL.shape[0], no))]),
+                sp.hstack([sp.csr_matrix((NU.shape[0], nl)), NU]),
                 sp.hstack([GL, sp.csr_matrix((GL.shape[0], no))]),
                 sp.hstack([sp.csr_matrix((GU.shape[0], nl)), GU]),
             ]
         ).tocsr()
-        b = np.r_[QL[:, 2] * QL[:, 3], QU[:, 2] * QU[:, 3], np.zeros(K0.shape[0] + GL.shape[0] + GU.shape[0])]
+        b = np.r_[
+            QL[:, 2] * QL[:, 3],
+            QU[:, 2] * QU[:, 3],
+            -3 * S_.absatz(ug),
+            nu[:, 2] / (sg * nu[:, 3]),
+            no_[:, 2] / (sg * no_[:, 3]),
+            np.zeros(GL.shape[0] + GU.shape[0]),
+        ]
         from scipy.sparse.linalg import spsolve
 
         c = spsolve((A.T @ A + sp.eye(A.shape[1]) * 1e-9).tocsc(), A.T @ b)

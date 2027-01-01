@@ -23,8 +23,10 @@ export interface Place {
   ceiling: number;
   /** Rückstrahlgrad des Bodens. */
   albedo: Rgb;
-  /** Gemessene Strahldichte des freien Bodens; daraus folgt dann der Rückstrahlgrad. */
+  /** Gemessene Strahldichte des freien Bodens ohne Glanz; daraus folgt dann der Rückstrahlgrad. */
   floor?: Rgb;
+  /** Was der Glanz im Mittel dazugibt, als Rückstrahlgrad. */
+  shine?: number;
   /** Farbe am fernen Rand des Bodens. */
   rim: Rgb;
   /** So weit reicht der Platz um den Wagen, mm; dahinter beginnt der Rand. */
@@ -268,7 +270,7 @@ export function placeData(p: Place): PlaceData {
       }
     }
   }
-  const albedo = p.floor ? (p.floor.map((v, k) => (v * Math.PI) / open[k]!) as Rgb) : p.albedo;
+  const albedo = p.floor ? (p.floor.map((v, k) => (v * Math.PI) / open[k]! + (p.shine ?? 0)) as Rgb) : p.albedo;
   const floor = albedo.map((v, k) => (v * open[k]!) / Math.PI) as Rgb;
   for (let j = 0; j < H / 2; j++) {
     const th = ((j + 0.5) / H - 0.5) * Math.PI;

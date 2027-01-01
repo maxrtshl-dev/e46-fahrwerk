@@ -3,7 +3,7 @@ import * as THREE from "three";
 import { paint, type Paint } from "../finishes";
 import { outward, wheelMatrix } from "../photoCamera";
 import { VERT } from "../shaders";
-import { halton, lightUniforms } from "../shot";
+import { lightUniforms } from "../shot";
 import type { StageState, StageWheel } from "../photoStage";
 import { buildWheel, disposeWheel, material, neutralCap, spinRim, turning, type PartKit } from "../wheelModel";
 import type { Axle, BodyModel } from "./body";
@@ -12,7 +12,8 @@ import { bindStore, LAYER, LightRig, LightStore, storeUniforms } from "./light";
 import type { Detail } from "./orbit";
 import { asphaltMap, bindPlace, placeData, PLACES, placeUniforms, type Place, type PlaceId } from "./place";
 import type { Scenery } from "./scenery";
-import { BACK_FRAG, BACK_VERT, CAR_FRAG, GLASS_FRAG, OUT_FRAG, OUT_VERT } from "./shaders";
+import { BACK_FRAG, BACK_VERT, CAR_FRAG, GLASS_FRAG } from "./shaders";
+import { Steady } from "./steady";
 
 export type { CutSpec, Side } from "./cut";
 export const AXLES: Axle[] = ["front", "rear"];
@@ -49,7 +50,7 @@ export interface OrbitView {
   shift: [number, number];
 }
 
-const LACK = paint([0.52, 0.528, 0.54], 0.82, 0.42, 1, 0.035, 0.02);
+const LACK = paint([0.52, 0.528, 0.54], 0.82, 0.56, 1, 0.035, 0.02);
 const P = (r: number, g: number, b: number, metal: number, rough: number, coat = 0, flake = 0, cr = 0.05): Paint => paint([r, g, b], metal, rough, coat, flake, cr);
 /** Plaketten sind matter als die Nabenkappe, sonst spiegelt auf der Haube nur der Himmel. */
 const BADGE = P(0.02, 0.02, 0.022, 0, 0.5, 0.22, 0, 0.3);
@@ -123,7 +124,6 @@ export interface CarStageOptions {
   /** Kantenlänge einer Schattenkarte. */
   shadow?: number;
   floor?: number;
-  samples?: number;
   /** Feinheit der Räder, 1 = wie in der Fotobühne. */
   detail?: number;
   /** Ab so vielen Schritten wird ein neuer Stand gezeigt. */
@@ -175,15 +175,11 @@ export class CarStage {
   private relight = false;
   private cap: THREE.Texture | null = null;
   private badges: THREE.RawShaderMaterial[] = [];
-  private hdr: THREE.WebGLRenderTarget;
-  private acc: THREE.WebGLRenderTarget;
-  private stillN = 0;
+  private readonly steady: Steady;
   private drawn = false;
   private readonly back: THREE.Mesh<THREE.BufferGeometry, THREE.RawShaderMaterial>;
-  private readonly out: { scene: THREE.Scene; mat: THREE.RawShaderMaterial };
-  private readonly mix: { scene: THREE.Scene; mat: THREE.RawShaderMaterial };
-  private readonly quadCam = new THREE.Camera();
   private readonly projection = new THREE.Matrix4();
+  private readonly plain = new THREE.Matrix4();
   private readonly o: Required<CarStageOptions>;
   private view: OrbitView = { az: -40, el: 10, distance: 7000, target: [-1362, 0, 520], fov: 26, shift: [0, 0] };
   /** Etwas hat sich geändert, das ein neues Bild braucht. */
@@ -202,14 +198,13 @@ export class CarStage {
   private readonly section = new BodyCut(this.line);
   /** Auflösung in Bewegung, Bruchteil der vollen; im Stand immer voll. */
   scale = 1;
-  private lowRes = false;
 
   constructor(
     private gl: THREE.WebGLRenderer,
     readonly model: BodyModel,
     o: CarStageOptions = {},
   ) {
-    this.o = { steps: 40, shadow: 1024, floor: 896, samples: 4, detail: 0.55, showAfter: 8, still: 16, mirror: 0.36, place: "draussen", scenery: null, ...o };
+    this.o = { steps: 40, shadow: 1024, floor: 896, detail: 0.55, showAfter: 8, still: 16, mirror: 0.36, place: "draussen", scenery: null, ...o };
     this.site = this.o.place;
     this.shared = { ...lightUniforms(), ...this.store, ...this.at };
     this.kit = { uniforms: this.shared, fragment: CAR_FRAG, defines: { BAKED: 1 }, slim: SLIM };
@@ -249,23 +244,8 @@ export class CarStage {
     this.back.renderOrder = 5;
     this.scene.add(this.back);
 
-    const full = (fragmentShader: string, uniforms: Record<string, THREE.IUniform>, extra: Partial<THREE.ShaderMaterialParameters> = {}) => {
-      const mat = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: OUT_VERT, fragmentShader, uniforms, depthTest: false, depthWrite: false, blending: THREE.NoBlending, ...extra });
-      const m = new THREE.Mesh(quad, mat);
-      m.frustumCulled = false;
-      const scene = new THREE.Scene();
-      scene.add(m);
-      return { scene, mat };
-    };
-    this.out = full(OUT_FRAG, { uCol: { value: null }, uExposure: { value: 1.0 }, uPart: { value: 1 } });
-    this.mix = full(`precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D uCol; void main() { o = vec4(texture(uCol, vUv).rgb, 1.0); }`, { uCol: { value: null } }, {
-      blending: THREE.CustomBlending,
-      blendSrc: THREE.ConstantAlphaFactor,
-      blendDst: THREE.OneMinusConstantAlphaFactor,
-    });
-    const rt = { type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false } as const;
-    this.hdr = new THREE.WebGLRenderTarget(4, 4, { ...rt, samples: this.o.samples, depthBuffer: true, stencilBuffer: true });
-    this.acc = new THREE.WebGLRenderTarget(4, 4, { ...rt, depthBuffer: false });
+    this.steady = new Steady(gl);
+    const rt = { type: THREE.HalfFloatType, format: THREE.RGBAFormat, magFilter: THREE.LinearFilter } as const;
     if (this.o.mirror > 0) this.mirror = new THREE.WebGLRenderTarget(4, 4, { ...rt, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, depthBuffer: true, stencilBuffer: true });
     this.dress();
   }
@@ -295,7 +275,7 @@ export class CarStage {
     u.uRim!.value.set(...p.rim);
     u.uReach!.value = p.reach;
     u.uGround!.value.set(p.ground.grain, p.ground.film, p.ground.rough);
-    this.out.mat.uniforms.uExposure!.value = p.exposure;
+    this.steady.exposure = p.exposure;
   }
   setPlace(id: PlaceId) {
     if (id === this.site) return;
@@ -667,17 +647,16 @@ export class CarStage {
   }
 
   setSize(w: number, h: number) {
-    if (this.hdr.width === w && this.hdr.height === h) return;
-    this.hdr.setSize(w, h);
-    this.acc.setSize(w, h);
+    if (this.width === w && this.height === h) return;
+    this.steady.setSize(w, h);
     this.mirror?.setSize(Math.max(8, Math.round(w * this.o.mirror)), Math.max(8, Math.round(h * this.o.mirror)));
     this.dirty = true;
   }
   get width() {
-    return this.hdr.width;
+    return this.steady.width;
   }
   get height() {
-    return this.hdr.height;
+    return this.steady.height;
   }
 
   setView(v: OrbitView) {
@@ -685,7 +664,8 @@ export class CarStage {
     this.dirty = true;
   }
 
-  private aim(jx = 0, jy = 0) {
+  /** Kamera ausrichten; jx, jy: Versatz der Abtastung in Anteilen der Bildgröße, k: Bruchteil der vollen Auflösung. */
+  private aim(jx = 0, jy = 0, k = 1) {
     const v = this.view;
     const c = this.cam;
     const [a, e] = [(v.az * Math.PI) / 180, (v.el * Math.PI) / 180];
@@ -699,11 +679,12 @@ export class CarStage {
     c.far = 30000;
     c.updateProjectionMatrix();
     c.updateMatrixWorld(true);
-    this.projection.makeTranslation(2 * v.shift[0] + (2 * jx) / this.width, 2 * v.shift[1] + (2 * jy) / this.height, 0).multiply(c.projectionMatrix);
+    this.plain.makeTranslation(2 * v.shift[0], 2 * v.shift[1], 0).multiply(c.projectionMatrix);
+    this.projection.makeTranslation(2 * jx, 2 * jy, 0).multiply(this.plain);
     c.projectionMatrix.copy(this.projection);
     c.projectionMatrixInverse.copy(this.projection).invert();
     c.layers.set(LAYER.view);
-    this.line.uPx.value.set((2 * Math.tan((v.fov * Math.PI) / 360)) / this.height, 0.55 * this.pixel);
+    this.line.uPx.value.set((2 * Math.tan((v.fov * Math.PI) / 360)) / (this.height * k), 0.55 * this.pixel * k);
     this.shared.uEye.value.copy(c.position);
     (this.back.material.uniforms.uUnproject!.value as THREE.Matrix4).copy(c.matrixWorld).multiply(c.projectionMatrixInverse);
   }
@@ -794,9 +775,14 @@ export class CarStage {
   get visible() {
     return this.shown !== null;
   }
+  private turnN = 0;
+  /** Das Licht wird noch feiner. */
+  get lighting() {
+    return !!this.work && this.work.step < this.o.steps;
+  }
   /** Fertig gerechnet und geglättet. */
   get settled() {
-    return !!this.work && this.work.step >= this.o.steps && !this.relight && this.stillN >= this.o.still;
+    return !!this.work && this.work.step >= this.o.steps && !this.relight && this.steady.count >= this.o.still;
   }
 
   /**
@@ -810,56 +796,37 @@ export class CarStage {
       this.rig.open = !!this.lightCut;
       this.startLight();
     }
-    let lit = false;
-    if (this.work && this.work.step < this.o.steps) {
-      this.rig.step(this.scene, this.work);
-      lit = true;
-      if (this.work.step >= Math.min(this.o.showAfter, this.o.steps)) this.showWork();
-      if (this.shown === this.work) this.dirty = true;
+    // In Bewegung geht das Bild vor: Licht nur bei jedem zweiten
+    if (this.lighting && !(moving && this.shown && this.turnN & 1)) {
+      const work = this.work!;
+      this.rig.step(this.scene, work);
+      if (work.step >= Math.min(this.o.showAfter, this.o.steps)) this.showWork();
+      if (this.shown === work) this.dirty = true;
     }
     if (!this.shown) return true;
     bindStore(this.store, this.shown);
     const auto = gl.autoClear;
     gl.autoClear = false;
-    const first = this.dirty || !this.drawn || (this.lowRes && !moving);
-    if (first) this.stillN = 0;
-    if (moving && this.scale < 1) {
-      // In Bewegung zählt Tempo: kleineres Bild, ohne Glättung über mehrere Bilder
-      const [w, h] = [Math.round(this.width * this.scale), Math.round(this.height * this.scale)];
-      this.aim();
+    // Im Stand sammeln sich gleichwertige Bilder; ändert sich etwas, wandert das Bisherige mit
+    const still = !moving && !this.dirty && this.drawn;
+    if (!still || this.steady.count < this.o.still) {
+      const k = moving ? this.scale : 1;
+      this.steady.begin(k, still);
+      const { jitter: j, rendered: r } = this.steady;
+      this.aim(j.x / r.x, j.y / r.y, k);
       this.scene.updateMatrixWorld();
-      this.reflect();
-      this.hdr.viewport.set(0, 0, w, h);
-      gl.setRenderTarget(this.hdr);
+      if (!still || !this.steady.count) this.reflect();
+      (this.back.material.uniforms.uBack!.value as THREE.Vector4).z = (this.turnN = (this.turnN + 1) % 64) * 0.37;
+      gl.setRenderTarget(this.steady.target);
       gl.clear(true, true, true);
       gl.render(this.scene, this.cam);
-      this.hdr.viewport.set(0, 0, this.width, this.height);
-      this.lowRes = this.drawn = true;
-      this.dirty = false;
-    } else if (first || this.stillN < this.o.still) {
-      this.lowRes = false;
-      const n = this.stillN;
-      this.aim(n ? halton(n, 2) - 0.5 : 0, n ? halton(n, 3) - 0.5 : 0);
-      this.scene.updateMatrixWorld();
-      if (!n) this.reflect();
-      (this.back.material.uniforms.uBack!.value as THREE.Vector4).z = n * 0.37;
-      gl.setRenderTarget(this.hdr);
-      gl.clear(true, true, true);
-      gl.render(this.scene, this.cam);
-      this.mix.mat.uniforms.uCol!.value = this.hdr.texture;
-      this.mix.mat.blendAlpha = 1 / (n + 1);
-      gl.setRenderTarget(this.acc);
-      gl.render(this.mix.scene, this.quadCam);
-      this.stillN = n + 1;
+      this.steady.end(this.cam, this.plain, still);
       this.dirty = false;
       this.drawn = true;
     }
-    this.out.mat.uniforms.uCol!.value = this.lowRes ? this.hdr.texture : this.acc.texture;
-    this.out.mat.uniforms.uPart!.value = this.lowRes ? this.scale : 1;
-    gl.setRenderTarget(target);
-    gl.render(this.out.scene, this.quadCam);
+    this.steady.draw(target, moving);
     gl.autoClear = auto;
-    return lit || this.relight || (!moving && this.stillN < this.o.still);
+    return this.lighting || this.relight || (!moving && this.steady.count < this.o.still);
   }
 
   dispose() {
@@ -868,8 +835,7 @@ export class CarStage {
     for (const s of new Set([this.shown, this.work, this.spare])) s?.dispose();
     this.rig.dispose();
     this.section.dispose();
-    this.hdr.dispose();
-    this.acc.dispose();
+    this.steady.dispose();
     this.env?.dispose();
     this.at.uSky.value?.dispose();
     this.grain.dispose();
@@ -881,7 +847,5 @@ export class CarStage {
       }
     });
     this.back.material.dispose();
-    this.out.mat.dispose();
-    this.mix.mat.dispose();
   }
 }

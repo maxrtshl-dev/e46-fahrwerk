@@ -160,11 +160,12 @@ class Netz:
         return NdBSpline((s.ku, s.kv), s.c, 3)(x, nu=(du, dv)).reshape(sh)
 
     def glatt(s, lu, lv, luv=0, ord=2):
-        # Strafterm auf 2. Ableitungen der Kontrollwerte, auf Greville-Abstaende bezogen
+        # Strafterm auf 2. Ableitungen der Kontrollwerte, auf Greville-Abstaende bezogen; lv darf von u abhaengen
         import scipy.sparse as sp
 
         gu = np.array([s.ku[i + 1 : i + 4].mean() for i in range(s.nu)])
         gv = np.array([s.kv[i + 1 : i + 4].mean() for i in range(s.nv)])
+        lv = np.broadcast_to(lv(gu) if callable(lv) else lv, s.nu).astype(float)
 
         def D(g):
             n = len(g)
@@ -179,8 +180,8 @@ class Netz:
             return M
 
         Du = sp.kron(sp.csr_matrix(D(gu)), sp.eye(s.nv))
-        Dv = sp.kron(sp.eye(s.nu), sp.csr_matrix(D(gv)))
-        R = [Du * lu, Dv * lv]
+        Dv = sp.kron(sp.diags(lv), sp.csr_matrix(D(gv)))
+        R = [Du * lu, Dv]
         if luv:
             d1 = lambda g: np.array(
                 [[(-1 if j == i else 1 if j == i + 1 else 0) / (g[i + 1] - g[i]) for j in range(len(g))] for i in range(len(g) - 1)]

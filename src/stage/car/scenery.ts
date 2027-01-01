@@ -4,7 +4,7 @@
 // dadurch steht der Hintergrund am Ende genau so im Bild wie im Foto.
 import * as THREE from "three";
 import type { EnvFn, Rgb } from "../env";
-import { findAround } from "../pack";
+import { findAround, type LightGain } from "../pack";
 import type { Place } from "./place";
 
 /** Aufbau des Rundumbilds: Zeilen bis 58° gestaucht, darunter gleichmäßig bis −16°; bezogen auf 8192 × 1804. */
@@ -20,25 +20,29 @@ const row = (el: number) => (el > KNEE ? ((90 - el) * CAP) / (90 - KNEE) : CAP +
  */
 const LIFT = { low: 1.55, high: 2.9, mid: 0.3, top: 0.8, power: 0.6, tint: [1.08, 1, 0.86] as Rgb };
 /**
- * Zwei Himmelsrichtungen, die kein Foto zeigt, aber der Lack: Vor dem Wagen stand heller, fast weißer Himmel
- * (Lippe und Stoßstange spiegeln ihn), und rechts scheint durch die kahlen Bäume mehr Licht, als das Bild hergibt.
+ * Fahrbahn: Nur ein Drittel des Fotowerts ist stumpfe Farbe, der Rest ist gespiegelter Himmel. Aus der Nähe des
+ * Wagens gesehen, und dort, wo er den Himmel verdeckt, ist die Straße deshalb viel dunkler als im Foto.
+ * Anteile aus Straße und Lack in vier Fotos gemeinsam bestimmt (Näheres in werkzeug/karosserie/README.md).
  */
-const AHEAD = { x: 0.985, y: 0.174, gain: 1, grey: [0.96, 1, 1.07] as Rgb, mix: 0.75 };
-const TREES: Rgb = [0.05, 0.058, 0.076];
-/** Glanz der Fahrbahn bei streifendem Blick, Anteil des gespiegelten Himmels. */
+const MATT = 0.33;
+const FILM = 0.042;
 const SHEEN = 0.2;
+/** Mittlerer Anteil des Scheins bei Licht von überall: FILM + SHEEN · ∫ 2c(1−c)³ dc. */
+const SHINE = FILM + SHEEN * 0.1;
 
 export interface Scenery {
   pano: THREE.Texture;
   strip: THREE.Texture;
   tar: THREE.Texture;
+  /** Verstärkung je Richtung, siehe LightGain. */
+  gain: THREE.DataTexture;
   place: Place;
 }
 
 const S = 0.76;
 const D = 1 - S;
 const lin = (v: number) => (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
-/** Fotowert (linear) → Strahldichte: Umkehrung von tone() in OUT_FRAG. */
+/** Fotowert (linear) → Strahldichte: Umkehrung von tone() in TONE_GLSL. */
 export function scene(c: Rgb): Rgb {
   const n0 = Math.max(c[0], c[1], c[2], 1e-6);
   const n = Math.min(n0, 0.97);
@@ -56,32 +60,57 @@ const sst = (a: number, b: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
 };
-const lifted = (c: Rgb, x: number, y: number, z: number): Rgb => {
+type Gain = (x: number, y: number, z: number) => Rgb;
+const COLS = 16;
+/** Zeilen der Tabelle in gleichmäßigen Schritten von 1°, damit sie als Textur taugt. */
+const GAIN = { from: -16, rows: 107 };
+function gainRows(g: LightGain): Float32Array {
+  const out = new Float32Array(GAIN.rows * COLS * 3);
+  for (let j = 0; j < GAIN.rows; j++) {
+    const e = Math.min(g.el[g.el.length - 1]!, Math.max(g.el[0]!, GAIN.from + j));
+    let k = 0;
+    while (k < g.el.length - 2 && g.el[k + 1]! < e) k++;
+    const f = (e - g.el[k]!) / (g.el[k + 1]! - g.el[k]!);
+    const at = (r: number, i: number) => g.rgb[r * COLS * 3 + i] ?? 1;
+    for (let i = 0; i < COLS * 3; i++) out[j * COLS * 3 + i] = at(k, i) * (1 - f) + at(k + 1, i) * f;
+  }
+  return out;
+}
+const gainOf = (t: Float32Array): Gain => (x, y, z) => {
+  const u = (Math.atan2(-y, x) / (2 * Math.PI) + 0.5) * COLS;
+  const v = Math.min(GAIN.rows - 1.001, Math.max(0, (Math.asin(Math.min(1, Math.max(-1, z))) * 180) / Math.PI - GAIN.from));
+  const [i, j] = [Math.floor(u), Math.floor(v)];
+  const [fu, fv] = [u - i, v - j];
+  const at = (r: number, c: number, k: number) => t[(r * COLS + (c % COLS)) * 3 + k]!;
+  return [0, 1, 2].map((k) => (at(j, i, k) * (1 - fu) + at(j, i + 1, k) * fu) * (1 - fv) + (at(j + 1, i, k) * (1 - fu) + at(j + 1, i + 1, k) * fu) * fv) as Rgb;
+};
+const lifted = (c: Rgb, x: number, y: number, z: number, gain: Gain): Rgb => {
   const lum = Math.min(LIFT.top, 0.3 * c[0] + 0.6 * c[1] + 0.1 * c[2]);
   const k = (LIFT.low + (LIFT.high - LIFT.low) * sst(0.1, 0.9, z)) * Math.pow(lum / LIFT.mid, LIFT.power);
   const w = sst(-0.03, 0.01, z);
-  const q = c.map((v, i) => v * (1 + w * (k * LIFT.tint[i]! - 1))) as Rgb;
-  const h = Math.hypot(x, y) || 1;
-  const a = sst(0.3, 0.95, (x * AHEAD.x + y * AHEAD.y) / h) * (1 - sst(0.75, 0.97, z)) * w;
-  const r = sst(0.25, 0.8, -y / h) * sst(0, 0.06, z) * (1 - sst(0.3, 0.6, z));
-  const l = 0.3 * q[0] + 0.6 * q[1] + 0.1 * q[2];
-  return q.map((v, i) => (v + (l * AHEAD.grey[i]! - v) * AHEAD.mix * a) * (1 + AHEAD.gain * a) + TREES[i]! * r) as Rgb;
+  const g = gain(x, y, z);
+  return c.map((v, i) => v * (1 + w * (k * LIFT.tint[i]! - 1)) * g[i]!) as Rgb;
 };
 
-/** Mittelwerte des Bodens als Strahldichte: Fahrbahn und Wiese. */
+/** Mittlere Fotowerte des Bodens als Strahldichte: Fahrbahn und Wiese. */
 const TAR: Rgb = [0.118, 0.126, 0.15];
 const GRASS: Rgb = [0.085, 0.083, 0.055];
 
 /** Umgebung als Funktion der Richtung, aus einer kleinen Fassung des Rundumbilds. */
-function photoSky(px: Uint8ClampedArray, w: number, h: number): EnvFn {
+function photoSky(px: Uint8ClampedArray, w: number, h: number, gain: Gain): EnvFn {
   const table = Float32Array.from({ length: 256 }, (_, i) => lin(i / 255));
-  return (x, y, z) => {
+  const env: EnvFn = (x, y, z) => {
     const el = (Math.asin(Math.min(1, Math.max(-1, z))) * 180) / Math.PI;
     if (z < 0) {
       // Boden aus Höhe der Radmitte; weiter weg und im Tal bleibt es beim Bild
       const t = 0.6 / Math.max(-z, 1e-3);
       const side = y * t;
-      if (t < 13 && side < 4.5) return side < 0.95 && side > -3.5 ? TAR : GRASS;
+      if (t < 13 && side < 4.5) {
+        const road = side < 0.95 && side > -3.5;
+        const f = (FILM + SHEEN * Math.pow(1 + z, 3)) * (road ? 1 : 0.3);
+        const up = env(x, y, -z);
+        return (road ? TAR : GRASS).map((v, k) => v * (road ? MATT : 1) + up[k]! * f) as Rgb;
+      }
     }
     const u = ((Math.atan2(-y, x) / (2 * Math.PI) + 0.5) * w - 0.5 + w) % w;
     const v = Math.min(h - 1, Math.max(0, (row(el) / ROWS) * h - 0.5));
@@ -89,8 +118,9 @@ function photoSky(px: Uint8ClampedArray, w: number, h: number): EnvFn {
     const [fu, fv] = [u - i, v - j];
     const at = (a: number, b: number, k: number) => table[px[(Math.min(h - 1, b) * w + (a % w)) * 4 + k]!]!;
     const c = [0, 1, 2].map((k) => (at(i, j, k) * (1 - fu) + at(i + 1, j, k) * fu) * (1 - fv) + (at(i, j + 1, k) * (1 - fu) + at(i + 1, j + 1, k) * fu) * fv) as Rgb;
-    return lifted(scene(c), x, y, z);
+    return lifted(scene(c), x, y, z, gain);
   };
+  return env;
 }
 
 /** Lädt und entpackt abseits des Hauptfadens, damit das Hochladen später nicht stockt. */
@@ -119,6 +149,20 @@ export interface SceneryUrls {
   pano: string;
   strip: string;
   asphalt: string;
+  light?: LightGain;
+}
+function gainTexture(t: Float32Array): THREE.DataTexture {
+  const half = THREE.DataUtils.toHalfFloat;
+  const px = new Uint16Array(COLS * GAIN.rows * 4);
+  for (let i = 0; i < COLS * GAIN.rows; i++) {
+    for (let k = 0; k < 3; k++) px[i * 4 + k] = half(t[i * 3 + k]!);
+    px[i * 4 + 3] = half(1);
+  }
+  const d = new THREE.DataTexture(px, COLS, GAIN.rows, THREE.RGBAFormat, THREE.HalfFloatType);
+  d.wrapS = THREE.RepeatWrapping;
+  d.minFilter = d.magFilter = THREE.LinearFilter;
+  d.needsUpdate = true;
+  return d;
 }
 export async function loadScenery(u: SceneryUrls): Promise<Scenery> {
   const [pano, strip, tar] = await Promise.all([image(u.pano), image(u.strip), image(u.asphalt)]);
@@ -129,22 +173,25 @@ export async function loadScenery(u: SceneryUrls): Promise<Scenery> {
   const g = cv.getContext("2d", { willReadFrequently: true })!;
   g.imageSmoothingQuality = "high";
   g.drawImage(pano, 0, 0, w, h);
-  const env = photoSky(g.getImageData(0, 0, w, h).data, w, h);
+  const rows = gainRows(u.light ?? { el: [-16, 90], rgb: [] });
+  const env = photoSky(g.getImageData(0, 0, w, h).data, w, h, gainOf(rows));
   return {
     pano: texture(pano, THREE.ClampToEdgeWrapping, 1),
     strip: texture(strip, THREE.ClampToEdgeWrapping, 8),
     tar: texture(tar, THREE.RepeatWrapping, 8),
+    gain: gainTexture(rows),
     place: {
       id: "draussen",
       label: "Draußen",
       env,
       below: env,
       ceiling: -9500,
-      floor: TAR,
+      floor: TAR.map((v) => v * MATT) as Rgb,
+      shine: SHINE,
       albedo: [0.05, 0.05, 0.055],
       rim: GRASS,
       reach: 60000,
-      ground: { grain: 1, film: SHEEN, rough: 0.2 },
+      ground: { grain: 1, film: 1, rough: 0.3 },
       bokeh: 0.001,
       exposure: 1,
     },
@@ -160,7 +207,7 @@ export function findScenery(wide: boolean): Promise<Scenery | null> {
       .then((a) => {
         if (!a) return null;
         const sizes = Object.keys(a.pano).map(Number).sort((x, y) => x - y);
-        return loadScenery({ pano: a.pano[wide ? sizes[sizes.length - 1]! : sizes[0]!]!, strip: a.strip, asphalt: a.asphalt });
+        return loadScenery({ pano: a.pano[wide ? sizes[sizes.length - 1]! : sizes[0]!]!, strip: a.strip, asphalt: a.asphalt, light: a.light });
       })
       .catch(() => null);
     found.set(wide, p);
@@ -177,6 +224,7 @@ export const sceneryUniforms = () => ({
   uPano: { value: empty() as THREE.Texture },
   uStrip: { value: empty() as THREE.Texture },
   uTar: { value: empty() as THREE.Texture },
+  uGain: { value: empty() as THREE.Texture },
   uPanoAt: { value: new THREE.Vector4(0, 1, LIFT.low, LIFT.high) },
 });
 export type SceneryUniforms = ReturnType<typeof sceneryUniforms>;
@@ -186,6 +234,7 @@ export function bindScenery(u: SceneryUniforms, s: Scenery | null) {
   u.uPano.value = s.pano;
   u.uStrip.value = s.strip;
   u.uTar.value = s.tar;
+  u.uGain.value = s.gain;
   u.uPanoAt.value.y = (s.pano.image as HTMLImageElement).width / (2 * Math.PI);
 }
 
@@ -193,6 +242,7 @@ export const SCENERY_GLSL = /* glsl */ `
 uniform sampler2D uPano;   // Rundumbild von der Wagenmitte aus
 uniform sampler2D uStrip;  // Straßenrand von oben: Linie, Kante, Schotter, Gras
 uniform sampler2D uTar;    // Asphalt von oben
+uniform sampler2D uGain;   // wirkliche Helligkeit je Richtung im Verhältnis zum Rundumbild
 uniform vec4 uPanoAt;      // 1 = vorhanden, Bildpunkte je rad, Verstärkung des Himmels tief und hoch
 const vec3 MID = vec3(-1362.0, 0.0, 1400.0);   // Standpunkt des Rundumbilds
 vec3 scene(vec3 c) {
@@ -214,13 +264,15 @@ vec3 lift(vec3 c, vec3 d) {
   float w = smoothstep(-0.03, 0.01, d.z);
   float k = mix(uPanoAt.z, uPanoAt.w, smoothstep(0.1, 0.9, d.z)) * pow(min(dot(c, vec3(0.3, 0.6, 0.1)), ${LIFT.top}) / ${LIFT.mid}, ${LIFT.power});
   c *= mix(vec3(1.0), k * vec3(${LIFT.tint.map((v) => v.toFixed(3)).join(", ")}), w);
-  vec2 h = normalize(d.xy + 1e-5);
-  float a = smoothstep(0.3, 0.95, dot(h, vec2(${AHEAD.x}, ${AHEAD.y}))) * (1.0 - smoothstep(0.75, 0.97, d.z)) * w;
-  float r = smoothstep(0.25, 0.8, -h.y) * smoothstep(0.0, 0.06, d.z) * (1.0 - smoothstep(0.3, 0.6, d.z));
-  c = mix(c, dot(c, vec3(0.3, 0.6, 0.1)) * vec3(${AHEAD.grey.map((v) => v.toFixed(3)).join(", ")}), ${AHEAD.mix} * a) * (1.0 + ${AHEAD.gain.toFixed(3)} * a);
-  return c + vec3(${TREES.join(", ")}) * r;
+  vec2 at = vec2(atan(-d.y, d.x) * 0.15915494 + ${0.5 + 0.5 / COLS}, (degrees(asin(clamp(d.z, -1.0, 1.0))) - (${GAIN.from - 0.5})) / ${GAIN.rows}.0);
+  return c * textureLod(uGain, at, 0.0).rgb;
 }
-const float SHEEN = ${SHEEN.toFixed(3)};
+const float MATT = ${MATT.toFixed(3)};
+// Anteil des gespiegelten Himmels auf der Fahrbahn; w = Abstand ab Randlinie, daneben bleibt ein Rest
+float sheen(float nv, float w) {
+  float low = 1.0 - nv;
+  return (${FILM.toFixed(3)} + ${SHEEN.toFixed(3)} * low * low * low) * (1.0 - 0.7 * smoothstep(-0.03, 0.03, w));
+}
 // Kehrwert des Abstands der Kulisse in 1/mm: rechts eine Baumreihe längs der Straße, die Straße weiter, das Tal unendlich
 float nearness(vec2 d) {
   float s = d.y;
@@ -248,23 +300,26 @@ float grainy(vec2 p) {
   #define HASH(o) fract(sin(dot(i + o, vec2(127.1, 311.7))) * 43758.5453)
   return mix(mix(HASH(vec2(0, 0)), HASH(vec2(1, 0)), f.x), mix(HASH(vec2(0, 1)), HASH(vec2(1, 1)), f.x), f.y);
 }
-// Boden bei offenem Himmel. p in m, w = Abstand nach außen ab Innenkante der Randlinie, gx/gy = Fußabdruck des Bildpunkts
-vec3 terrain(vec2 p, float w, float side, vec2 gx, vec2 gy) {
+// Stumpfer Anteil des Bodens bei offenem Himmel, grit = Helligkeit des Korns um 1 (gilt auch für den Schein).
+// p in m, w = Abstand nach außen ab Innenkante der Randlinie, gx/gy = Fußabdruck des Bildpunkts
+vec3 terrain(vec2 p, float w, float side, vec2 gx, vec2 gy, out float grit) {
   vec3 a = mix(textureGrad(uTar, p / 2.44, gx / 2.44, gy / 2.44).rgb, textureGrad(uTar, vec2(-p.y, p.x) / 3.31 + 0.37, vec2(-gx.y, gx.x) / 3.31, vec2(-gy.y, gy.x) / 3.31).rgb, 0.4);
-  a *= 0.7 + 0.16 * (grainy(p / 1.9) * 0.6 + grainy(p / 0.64 + 7.0) * 0.4);
+  a = scene(a * (0.7 + 0.16 * (grainy(p / 1.9) * 0.6 + grainy(p / 0.64 + 7.0) * 0.4)));
+  grit = dot(a, vec3(${(1 / (TAR[0] + TAR[1] + TAR[2])).toFixed(4)}));
+  a *= MATT;
   if (w > -0.04) {
     float v = (w + 0.24375) * 0.15625;
     if (v > 0.97) v = 0.36 + abs(mod(v - 0.97, 1.22) - 0.61);
     vec3 s = textureGrad(uStrip, vec2(p.x / 12.8 + side * 0.37, v), vec2(gx.x / 12.8, gx.y * 0.15625), vec2(gy.x / 12.8, gy.y * 0.15625)).rgb;
-    a = mix(a, s, clamp(w * 33.0 + 1.0, 0.0, 1.0));
+    a = mix(a, scene(s), clamp(w * 33.0 + 1.0, 0.0, 1.0));
     float dry = clamp(0.9 * clamp((w - 3.2) / 7.0, 0.0, 1.0) + (grainy(p / 2.3) * 0.6 + grainy(p / 0.7) * 0.4 - 0.5) * 1.1 * clamp(w - 1.2, 0.0, 1.0), 0.0, 1.0);
-    a = mix(a, vec3(0.163, 0.133, 0.059) * (0.72 + 0.56 * grainy(p / 0.35)), 0.72 * dry);
+    a = mix(a, scene(vec3(0.163, 0.133, 0.059) * (0.72 + 0.56 * grainy(p / 0.35))), 0.72 * dry);
   }
-  return scene(a);
+  return a;
 }
 // Dasselbe grob, für Spiegelungen: wide = Breite des Flecks in m
 vec3 plain(vec2 p, float w, float wide) {
-  const vec3 tar = vec3(${TAR.join(", ")}), grass = vec3(${GRASS.join(", ")});
+  const vec3 tar = vec3(${TAR.map((v) => (v * MATT).toFixed(4)).join(", ")}), grass = vec3(${GRASS.join(", ")});
   if (w < -0.3) return tar;
   vec3 s = scene(textureLod(uStrip, vec2(p.x / 12.8, clamp((w + 0.24375) * 0.15625, 0.0, 0.97)), log2(max(1.0, wide * 160.0))).rgb);
   return mix(tar, mix(s, grass, smoothstep(2.0, 5.0, w)), smoothstep(-0.3, 0.0, w));

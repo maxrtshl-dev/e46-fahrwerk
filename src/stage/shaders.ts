@@ -257,6 +257,9 @@ void main() {
     N = normalize(N + j * uFlake * fade);
   }
 
+#ifdef BAKED
+  if (uKind == 1 || uKind == 2) base *= 1.9;
+#endif
   float nv = max(dot(N, V), 0.02);
   float a = max(rough * rough, 0.012);
   vec3 f0 = mix(vec3(0.04), base, metal);
@@ -318,8 +321,14 @@ void main() {
   // Verdeckte Spiegelung auf Lack trifft meist wieder Lack (Einzüge der Öffnungen, Kehlen), beleuchtet wie der Punkt selbst;
   // nach oben hin eher das dunkle Loch dahinter
   vec3 own = mix(mirror * 0.06, base * vE.rgb * (smoothstep(0.0, 0.35, near) / (PI * max(open, 0.3))) * (f0 * ab.x + ab.y) * mix(1.0, 0.35, smoothstep(-0.2, 0.4, R.z)), uOwn);
+  vec3 c = lit + mirror * m + own * (1.0 - m);
+  if (uKind == 1 || uKind == 2) {
+    // Gummi: Der dunkle Fuß der Ausgabekurve ließe von der Flanke nur Schwarz übrig. Hier wird er zum größeren Teil aufgehoben.
+    float x = max(max(c.r, max(c.g, c.b)), 1e-5);
+    c *= mix(1.0, (x < 0.04 ? sqrt(x / 6.25) : x + 0.04) / x, 0.6);
+  }
   // Alpha trägt die Höhe über dem Boden: das Spiegelbild wird damit nach oben hin weicher
-  oCol = vec4(lit + mirror * m + own * (1.0 - m), max(vWorld.z, 0.0));
+  oCol = vec4(c, max(vWorld.z, 0.0));
 #else
   vec3 mirror = envAt(R, uCoatRough) * fc * groundShade(vWorld, R, 0.05) + gloss * (1.0 - fc);
   lit *= 1.0 - fc;

@@ -5,6 +5,8 @@ import { loadPack } from "../stage/pack";
 import { AXLES, FENDER, loadPhotoTexture, PhotoStage, type Axle, type PhotoView, type StageState } from "../stage/photoStage";
 import { compose, type Caption } from "./picture";
 
+/** Bildpunkte je Bildschirmpunkt: so fein, wie das Gerät zeigt. */
+const density = () => Math.min(3, Math.max(1, window.devicePixelRatio || 1));
 export type Focus = "auto" | "front" | "rear";
 export interface Insets {
   top: number;
@@ -84,7 +86,7 @@ export const Stage = forwardRef<StageHandle, Props>(function Stage({
     const s = stage.current;
     const st = latest.current.state;
     if (!s || !st) return;
-    const d = window.devicePixelRatio > 1 ? Math.min(2, window.devicePixelRatio) : 1;
+    const d = density();
     const px = (p: [number, number, number], body = false) => s.toCanvas(p, body).map((v) => v / d) as [number, number];
     const out: Partial<Record<Axle, Placed>> = {};
     for (const a of s.axles) {
@@ -127,7 +129,7 @@ export const Stage = forwardRef<StageHandle, Props>(function Stage({
     const { insets: i, focus: f } = latest.current;
     const el = box.current;
     if (!s || !el) return null;
-    const d = window.devicePixelRatio > 1 ? Math.min(2, window.devicePixelRatio) : 1;
+    const d = density();
     const w = el.clientWidth;
     const h = el.clientHeight;
     const fw = Math.max(120, w - i.left - i.right);
@@ -245,7 +247,7 @@ export const Stage = forwardRef<StageHandle, Props>(function Stage({
   // Größe der Zeichenfläche
   useEffect(() => {
     if (!gl.current || !size[0]) return;
-    const d = window.devicePixelRatio > 1 ? Math.min(2, window.devicePixelRatio) : 1;
+    const d = density();
     gl.current.setSize(Math.round(size[0] * d), Math.round(size[1] * d), false);
     if (ready) go(false);
   }, [size, ready, go]);

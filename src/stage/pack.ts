@@ -23,6 +23,16 @@ export interface AroundFile {
   pano: Record<string, string>;
   strip: string;
   asphalt: string;
+  light?: LightGain;
+}
+
+/**
+ * Wirkliche Helligkeit je Himmelsrichtung im Verhältnis zum Rundumbild, am Lack des Wagens gemessen.
+ * Zeilen bei den Höhen `el` (Grad), je 16 Spalten ab Azimut −180° (+90° = rechts vom Wagen), je Feld r, g, b.
+ */
+export interface LightGain {
+  el: number[];
+  rgb: number[];
 }
 
 /** Eintrag für die Auswahl der Ansicht. */
@@ -125,7 +135,7 @@ export async function findAround(): Promise<AroundFile | null> {
     if (!r.ok || !/json/.test(r.headers.get("content-type") ?? "json")) return null;
     const a = (await r.json()) as AroundFile;
     const at = (name: string) => `./foto/umgebung/${name}`;
-    return { pano: Object.fromEntries(Object.entries(a.pano).map(([w, name]) => [w, at(name)])), strip: at(a.strip), asphalt: at(a.asphalt) };
+    return { pano: Object.fromEntries(Object.entries(a.pano).map(([w, name]) => [w, at(name)])), strip: at(a.strip), asphalt: at(a.asphalt), light: a.light };
   } catch {
     return null;
   }

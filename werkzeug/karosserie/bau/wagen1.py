@@ -39,13 +39,10 @@ class Wagen:
         return s.T[k]
 
     def hf(s, u, z, ring=True):
-        """Seitenflaeche mit Schattenkante unter der Sicke"""
+        """Seitenflaeche; unter der Sicke springt sie nicht hart zurueck, sondern ueber die Hoehe des Absatzes"""
         u, z = np.broadcast_arrays(np.asarray(u, float), np.asarray(z, float))
         e = s.se.zs(u) - z
-        k = np.where(e <= 0, 0, np.where(e < 4.5, e / 4.5, np.clip(1 - (e - 4.5) / 24, 0, 1) ** 2))
-        a = np.clip((u - 900) / 160, 0, 1)
-        d = 4.2 * k * a * a * (3 - 2 * a)
-        return h_voll(s.se, u, z, ring=ring) - d
+        return h_voll(s.se, u, z, ring=ring) + np.where(e >= 0, np.clip(1 - e / STUFE, 0, 1), 0) * s.se.absatz(u)
 
     def leiste_zm(s, x):
         """Mitte der Stossleiste"""

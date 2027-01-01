@@ -51,9 +51,8 @@ vec3 outside(vec3 p, vec3 d, float blur) {
     float left = m.y - b.y, w = max(b.x - m.y, left);
     cover = reachOf(q) * (1.0 - smoothstep(3.0, 3.7, left));
     if (cover > 0.0) {
-      float low = 1.0 + d.z;
       g = plain(m, w, max(blur, 0.012) * t * 1e-3 / max(-d.z, 0.1)) * floorE(q, log2(1.0 + blur * t * 0.12)) / uFloorOpen;
-      g += sky(vec3(d.xy, -d.z), 0.08) * (SHEEN * low * low * low * (1.0 - 0.7 * step(0.0, w)));
+      g += sky(vec3(d.xy, -d.z), 0.08) * sheen(-d.z, w);
     }
     if (cover > 0.995) return g;
   }
@@ -258,9 +257,9 @@ vec3 photoBack(vec3 d, vec2 q, float t, vec2 gx, vec2 gy) {
     cover = 1.0 - smoothstep(12000.0, 20000.0, t);
   }
   if (cover <= 0.0) return yonder(d);
-  float nv = max(-d.z, 0.02), low = 1.0 - nv;
-  vec3 c = terrain(m, w, step(e.x - m.y, left), gx * 1e-3, gy * 1e-3) * floorE(q, 0.0) / uFloorOpen;
-  if (uBack.w > 0.5) c += mirrored(q, vec2(0.0), t, nv) * uGround.y * low * low * low * (1.0 - 0.7 * smoothstep(-0.03, 0.03, w));
+  float nv = max(-d.z, 0.02), grit;
+  vec3 c = terrain(m, w, step(e.x - m.y, left), gx * 1e-3, gy * 1e-3, grit) * floorE(q, 0.0) / uFloorOpen;
+  if (uBack.w > 0.5) c += mirrored(q, vec2(0.0), t, nv) * uGround.y * sheen(nv, w) * grit;
   return cover > 0.995 ? c : mix(yonder(d), c, cover);
 }
 void main() {
@@ -365,14 +364,7 @@ out vec2 vUv;
 void main() { vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 
 /** Tonwerte: neutral bis knapp unter Weiß, nur die Lichter laufen weich aus. */
-export const OUT_FRAG = /* glsl */ `
-precision highp float;
-in vec2 vUv;
-out vec4 o;
-uniform sampler2D uCol;
-uniform float uExposure;
-uniform float uPart;   // genutzter Teil des Bildspeichers
-float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+export const TONE_GLSL = /* glsl */ `
 vec3 tone(vec3 c) {
   // nach Khronos „PBR Neutral“: Farben bleiben, Spitzen werden gestaucht
   // Der dunkle Fuß wirkt auf die Helligkeit, nicht auf jeden Kanal: sonst werden Schatten bunt
@@ -385,11 +377,4 @@ vec3 tone(vec3 c) {
   float np = 1.0 - d * d / (p + d - s);
   c *= np / p;
   return mix(c, vec3(np), 1.0 - 1.0 / (0.15 * (p - np) + 1.0));
-}
-vec3 srgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, 1e-5), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
-void main() {
-  vec3 c = texture(uCol, vUv * uPart).rgb;
-  c = srgb(clamp(tone(c * uExposure), 0.0, 1.0));
-  c += (hash(gl_FragCoord.xy) - 0.5) / 255.0;
-  o = vec4(c, 1.0);
 }`;
