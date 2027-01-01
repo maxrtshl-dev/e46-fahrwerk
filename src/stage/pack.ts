@@ -14,6 +14,15 @@ export interface PhotoPack {
 export interface PackFile {
   format: "e46-foto";
   photos: { info: PhotoInfo & { reference: PhotoReference }; plate: string; body: string; cap?: string; thumb?: string; best?: Axle[] }[];
+  /** Umgebung für die drehbare Bühne. */
+  around?: AroundFile;
+}
+
+/** Bilder der Umgebung: Rundumbild je Breite, Straßenrand und Asphalt von oben. */
+export interface AroundFile {
+  pano: Record<string, string>;
+  strip: string;
+  asphalt: string;
 }
 
 /** Eintrag für die Auswahl der Ansicht. */
@@ -97,6 +106,21 @@ export function loadPack(id: string): Promise<PhotoPack | null> {
 }
 
 export const forgetPacks = () => cache.clear();
+
+/** Umgebungsbilder aus dem Browser oder neben der App; null, wenn es keine gibt. */
+export async function findAround(): Promise<AroundFile | null> {
+  const own = (await stored())?.around;
+  if (own) return own;
+  try {
+    const r = await fetch("./foto/umgebung/umgebung.json");
+    if (!r.ok || !/json/.test(r.headers.get("content-type") ?? "json")) return null;
+    const a = (await r.json()) as AroundFile;
+    const at = (name: string) => `./foto/umgebung/${name}`;
+    return { pano: Object.fromEntries(Object.entries(a.pano).map(([w, name]) => [w, at(name)])), strip: at(a.strip), asphalt: at(a.asphalt) };
+  } catch {
+    return null;
+  }
+}
 
 /** Alle vorhandenen Ansichten: eigene aus dem Browser, sonst die neben der App. */
 export async function listPhotos(): Promise<PhotoEntry[]> {

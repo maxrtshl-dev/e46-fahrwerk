@@ -41,22 +41,24 @@ float floorShade(vec3 p, vec3 d, float soft, float rough) {
   return mix(s, 1.0, smoothstep(-soft, soft, d.z));
 }
 ${SCENERY_GLSL}
-/** Boden und Landschaft in der Spiegelung, aus den Fotos. */
+/** Boden und Landschaft in der Spiegelung, aus den Fotos. Für den Boden genügen dort Mittelwerte. */
 vec3 outside(vec3 p, vec3 d, float blur) {
+  vec3 g = vec3(0.0);
+  float cover = 0.0;
+  if (d.z < -0.004) {
+    float t = max(p.z, 2.0) / -d.z;
+    vec2 q = p.xy + d.xy * t, m = q * 1e-3, b = banks(m.x);
+    float left = m.y - b.y, w = max(b.x - m.y, left);
+    cover = reachOf(q) * (1.0 - smoothstep(3.0, 3.7, left));
+    if (cover > 0.0) {
+      float low = 1.0 + d.z;
+      g = plain(m, w, max(blur, 0.012) * t * 1e-3 / max(-d.z, 0.1)) * floorE(q, log2(1.0 + blur * t * 0.12)) / uFloorOpen;
+      g += sky(vec3(d.xy, -d.z), 0.08) * (SHEEN * low * low * low * (1.0 - 0.7 * step(0.0, w)));
+    }
+    if (cover > 0.995) return g;
+  }
   vec3 s = seen(p, d);
-  vec3 up = lift(photo(s, blur), s.z);
-  if (d.z > -0.004) return up;
-  float t = max(p.z, 2.0) / -d.z;
-  vec2 q = p.xy + d.xy * t, m = q * 1e-3, b = banks(m.x);
-  float left = m.y - b.y, w = max(b.x - m.y, left);
-  float cover = reachOf(q) * (1.0 - smoothstep(3.0, 3.7, left));
-  if (cover <= 0.0) return up;
-  float wide = max(blur, 0.012) * t * 1e-3;
-  vec3 g = terrain(m, w, step(b.x - m.y, left), vec2(wide / max(-d.z, 0.1), 0.0), vec2(0.0, wide));
-  float low = 1.0 + d.z;
-  vec3 f = seen(vec3(q, 0.0), vec3(d.xy, -d.z));
-  g = g * floorE(q, log2(1.0 + blur * t * 0.12)) / uFloorOpen + lift(photo(f, 0.08), f.z) * (SHEEN * low * low * low * (1.0 - 0.7 * step(0.0, w)));
-  return mix(up, g, cover);
+  return mix(lift(photo(s, blur), s.z), g, cover);
 }
 vec3 surround(vec3 p, vec3 d, float blur) {
   if (uPanoAt.x > 0.5) return outside(p, d, blur);
@@ -229,37 +231,37 @@ vec3 mirrored(vec2 q, vec2 h, float t, float nv) {
   return r / sum;
 }
 /** Landschaft und Straße aus den Fotos. */
+vec3 yonder(vec3 d) {
+  // Kleiner Zerstreuungskreis: je Bild der Glättung ein anderer Punkt darin
+  vec3 a = normalize(vec3(-d.y, d.x, 0.0)), b = cross(d, a);
+  float w = uBack.z * 17.0, r = uBack.y * sqrt(fract(uBack.z * 1.618));
+  vec3 s = seen(uEye, normalize(d + (a * cos(w) + b * sin(w)) * r));
+  vec3 c = photo(s, uBack.y * 0.9);
+  // Im Spiegelbild zählt die wirkliche Helligkeit des Himmels
+  return uBack.w > 0.5 ? c : lift(c, s.z);
+}
 vec3 photoBack(vec3 d, vec2 q, float t, vec2 gx, vec2 gy) {
-  vec3 a = normalize(vec3(-d.y, d.x, 0.0)), b = cross(d, a), far = vec3(0.0);
-  for (int i = 0; i < 5; i++) {
-    float w = float(i) * 2.39996 + uBack.z * 7.0, r = sqrt((float(i) + 0.5) / 5.0) * uBack.y;
-    vec3 s = seen(uEye, normalize(d + (a * cos(w) + b * sin(w)) * r));
-    vec3 c = photo(s, uBack.y * 0.8);
-    // Im Spiegelbild zählt die wirkliche Helligkeit des Himmels
-    far += uBack.w > 0.5 ? c : lift(c, s.z);
-  }
-  far /= 5.0;
-  if (d.z > -1e-3 || uEye.z <= 0.0) return far;
+  if (d.z > -1e-3 || uEye.z <= 0.0) return yonder(d);
   vec2 m = q * 1e-3, e = banks(m.x);
   float left = m.y - e.y, w = max(e.x - m.y, left), cover = reachOf(q);
   // Links fällt das Bankett nach einem Streifen Gras zum Tal hin ab; weiter vorn und hinten wird der Streifen breiter
-  float away = abs(m.x + 1.36);
-  float brink = max(3.5, 0.6 * away - 1.0 - e.y) + (0.5 + 0.05 * away) * (grainy(vec2(m.x * 0.9, 2.0)) - 0.5) + 0.3 * (grainy(vec2(m.x * 3.1, 9.0)) - 0.5) + 0.2 * (grainy(vec2(m.x * 11.0, 5.0)) - 0.5);
+  float away = abs(m.x + 1.36), brink = max(3.5, 0.6 * away - 1.0 - e.y);
+  if (left > brink - 1.0 - 0.05 * away) brink += (0.5 + 0.05 * away) * (grainy(vec2(m.x * 0.9, 2.0)) - 0.5) + 0.3 * (grainy(vec2(m.x * 3.1, 9.0)) - 0.5) + 0.2 * (grainy(vec2(m.x * 11.0, 5.0)) - 0.5);
   if (left > brink) {
     const float fall = 0.5;
     float y0 = (e.y + brink) * 1e3, den = -(d.z + fall * d.y);
-    if (den < 1e-3) return far;
+    if (den < 1e-3) return yonder(d);
     t = (uEye.z + fall * (uEye.y - y0)) / den;
     q = uEye.xy + d.xy * t;
     m = q * 1e-3;
     w = brink + (m.y - y0 * 1e-3) * 1.118;
     cover = 1.0 - smoothstep(12000.0, 20000.0, t);
   }
-  if (cover <= 0.0) return far;
+  if (cover <= 0.0) return yonder(d);
   float nv = max(-d.z, 0.02), low = 1.0 - nv;
   vec3 c = terrain(m, w, step(e.x - m.y, left), gx * 1e-3, gy * 1e-3) * floorE(q, 0.0) / uFloorOpen;
   if (uBack.w > 0.5) c += mirrored(q, vec2(0.0), t, nv) * uGround.y * low * low * low * (1.0 - 0.7 * smoothstep(-0.03, 0.03, w));
-  return mix(far, c, cover);
+  return cover > 0.995 ? c : mix(yonder(d), c, cover);
 }
 void main() {
   vec3 d = normalize(vRay);

@@ -4,6 +4,7 @@ import * as THREE from "three";
 import { loadBody, type Axle } from "../stage/car/body";
 import { Orbit, type Pose, type Window } from "../stage/car/orbit";
 import { PLACES, type PlaceId } from "../stage/car/place";
+import { findScenery } from "../stage/car/scenery";
 import { AXLES, CarStage, type CarStageState, type CutSpec, type Side } from "../stage/car/stage";
 import type { Measure } from "./measures";
 import { compose } from "./picture";
@@ -242,10 +243,13 @@ export const CarView = forwardRef<CarViewHandle, Props>(function CarView({ place
     r.setPixelRatio(1);
     gl.current = r;
     const coarse = window.matchMedia("(pointer: coarse)").matches;
-    loadBody()
-      .then((body) => {
+    // Das große Rundumbild braucht rund 80 MB Grafikspeicher; ging der schon einmal verloren, reicht das kleine
+    const memory = (navigator as { deviceMemory?: number }).deviceMemory ?? 8;
+    const wide = !LIGHT && build === 0 && memory >= 4 && r.capabilities.maxTextureSize >= 8192;
+    Promise.all([loadBody(), findScenery(wide)])
+      .then(([body, scenery]) => {
         if (off) return;
-        stage.current = new CarStage(r, body, { place: first.current, ...(LIGHT ? { steps: 6, shadow: 512, showAfter: 2, still: 2, samples: 0, detail: 0.3, mirror: 0.2 } : { steps: coarse ? 72 : 96, shadow: coarse ? 1024 : 1536 }) });
+        stage.current = new CarStage(r, body, { place: first.current, scenery, ...(LIGHT ? { steps: 6, shadow: 512, showAfter: 2, still: 2, samples: 0, detail: 0.3, mirror: 0.2 } : { steps: coarse ? 72 : 96, shadow: coarse ? 1024 : 1536 }) });
         setReady(true);
       })
       .catch(() => !off && onError());

@@ -4,6 +4,7 @@
 // dadurch steht der Hintergrund am Ende genau so im Bild wie im Foto.
 import * as THREE from "three";
 import type { EnvFn, Rgb } from "../env";
+import { findAround } from "../pack";
 import type { Place } from "./place";
 
 /** Aufbau des Rundumbilds: Zeilen bis 58° gestaucht, darunter gleichmäßig bis −16°; bezogen auf 8192 × 1804. */
@@ -81,13 +82,13 @@ function photoSky(px: Uint8ClampedArray, w: number, h: number): EnvFn {
   };
 }
 
-const image = (src: string) =>
-  new Promise<HTMLImageElement>((ok, no) => {
-    const i = new Image();
-    i.onload = () => ok(i);
-    i.onerror = () => no(new Error(src.slice(0, 80)));
-    i.src = src;
-  });
+/** Lädt und entpackt abseits des Hauptfadens, damit das Hochladen später nicht stockt. */
+const image = async (src: string) => {
+  const i = new Image();
+  i.src = src;
+  await i.decode();
+  return i;
+};
 
 function texture(img: HTMLImageElement, wrapY: THREE.Wrapping, anisotropy: number): THREE.Texture {
   const t = new THREE.Texture(img);
@@ -137,6 +138,23 @@ export async function loadScenery(u: SceneryUrls): Promise<Scenery> {
       exposure: 1,
     },
   };
+}
+
+const found = new Map<boolean, Promise<Scenery | null>>();
+/** Umgebung zum Fotopaket, falls vorhanden. wide: großes Rundumbild, sonst das sparsame. */
+export function findScenery(wide: boolean): Promise<Scenery | null> {
+  let p = found.get(wide);
+  if (!p) {
+    p = findAround()
+      .then((a) => {
+        if (!a) return null;
+        const sizes = Object.keys(a.pano).map(Number).sort((x, y) => x - y);
+        return loadScenery({ pano: a.pano[wide ? sizes[sizes.length - 1]! : sizes[0]!]!, strip: a.strip, asphalt: a.asphalt });
+      })
+      .catch(() => null);
+    found.set(wide, p);
+  }
+  return p;
 }
 
 const empty = () => {
@@ -226,6 +244,13 @@ vec3 terrain(vec2 p, float w, float side, vec2 gx, vec2 gy) {
     a = mix(a, vec3(0.163, 0.133, 0.059) * (0.72 + 0.56 * grainy(p / 0.35)), 0.72 * dry);
   }
   return scene(a);
+}
+// Dasselbe grob, für Spiegelungen: wide = Breite des Flecks in m
+vec3 plain(vec2 p, float w, float wide) {
+  const vec3 tar = vec3(${TAR.join(", ")}), grass = vec3(${GRASS.join(", ")});
+  if (w < -0.3) return tar;
+  vec3 s = scene(textureLod(uStrip, vec2(p.x / 12.8, clamp((w + 0.24375) * 0.15625, 0.0, 0.97)), log2(max(1.0, wide * 160.0))).rgb);
+  return mix(tar, mix(s, grass, smoothstep(2.0, 5.0, w)), smoothstep(-0.3, 0.0, w));
 }
 // Wie weit der Boden gilt, bevor das Rundumbild übernimmt. q in mm
 float reachOf(vec2 q) {

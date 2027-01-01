@@ -230,12 +230,12 @@ export class CarStage {
           uMirrorMat: { value: new THREE.Matrix4() },
           uMirrorPx: { value: 1 },
         },
-        depthTest: false,
+        // Nach allem Undurchsichtigen, vor den Scheiben: so rechnet niemand Landschaft hinter dem Wagen
         depthWrite: false,
       }),
     );
     this.back.frustumCulled = false;
-    this.back.renderOrder = -10;
+    this.back.renderOrder = 5;
     this.scene.add(this.back);
 
     const full = (fragmentShader: string, uniforms: Record<string, THREE.IUniform>, extra: Partial<THREE.ShaderMaterialParameters> = {}) => {
