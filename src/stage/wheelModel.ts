@@ -65,6 +65,7 @@ export function material(kit: PartKit, p: Paint, extra: Partial<Record<string, u
     uCoat: { value: p.coat },
     uCoatRough: { value: p.coatRough },
     uFlake: { value: p.flake },
+    uOwn: { value: 0 },
     uKind: { value: 0 },
     uSkin: { value: white },
     uSkinMap: { value: new THREE.Vector4(1, 1, 1, 1) },

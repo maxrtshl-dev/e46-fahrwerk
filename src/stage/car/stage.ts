@@ -59,13 +59,14 @@ const SURFACE: Record<string, { paint: Paint; kind?: number; tread?: THREE.Vecto
   schwarz: { paint: P(0.014, 0.014, 0.015, 0, 0.5) },
   schwarzglas: { paint: P(0.006, 0.006, 0.007, 0, 0.3, 1, 0, 0.02) },
   gummi: { paint: P(0.013, 0.013, 0.014, 0, 0.72) },
-  gitter: { paint: P(0.012, 0.012, 0.013, 0, 0.55) },
+  gitter: { paint: P(0.05, 0.051, 0.054, 0, 0.5) },
   chrom: { paint: P(0.78, 0.785, 0.79, 1, 0.09) },
   silber: { paint: P(0.42, 0.425, 0.43, 0.9, 0.34) },
   // Scheinwerfer: Kunststoff zwischen den Lampen, Trichter zur Linse, Fernlichtschale in Streifen, geriffelter Blinker
   gehaeuse: { paint: P(0.022, 0.0225, 0.024, 0, 0.35, 0.7, 0, 0.1) },
   reflektor: { paint: P(0.7, 0.71, 0.72, 1, 0.14) },
   trichter: { paint: P(0.5, 0.505, 0.51, 1, 0.24) },
+  nebelspiegel: { paint: P(0.6, 0.605, 0.61, 1, 0.16), kind: 10 },
   fernschale: { paint: P(0.62, 0.63, 0.64, 1, 0.1), kind: 8, tread: new THREE.Vector4(19, -0.3, 31, -0.2) },
   blinkerglas: { paint: P(0.6, 0.605, 0.61, 0.9, 0.2, 1, 0, 0.03), kind: 8, tread: new THREE.Vector4(11, 0.22, 4.6, 0.24), map: new THREE.Vector4(394, -725, 576, 22) },
   // Plaketten auf Haube und Klappe: Bild aus dem eigenen Foto, sonst ohne Zeichen
@@ -338,6 +339,7 @@ export class CarStage {
         const s = SURFACE[g.stoff] ?? SURFACE.schwarz!;
         mat = material(kit, s.paint, {
           uKind: s.kind ?? 0,
+          uOwn: g.stoff === "lack" ? 1 : 0,
           uCutTone: new THREE.Vector4(...INSIDE.body, FILLED.has(g.stoff) ? 1 : 0),
           ...(s.kind === 7 && { uTread: LAMP.along, uPhotoMap: LAMP.rows }),
           ...(s.tread && { uTread: s.tread }),

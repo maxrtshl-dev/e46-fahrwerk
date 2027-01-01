@@ -188,35 +188,59 @@ def dichter(c, A, B):
     return np.concatenate(o)
 
 
-def bordel(P, N, ring, r=1.6, tief=11.0, stufen=3, zu=True, flip=1, flansch=None, ohne=None):
+def bordel(P, N, ring, r=1.6, tief=11.0, stufen=3, zu=True, flip=1, flansch=None, ohne=None, reihen=(1.0,), glatt=0):
     """Kante umlegen: Rundung nach aussen in die Fuge, dann Flansch nach innen. ring = Randfolge (Material links)
-    r darf eine Funktion von p sein
+    r und tief duerfen Funktionen von p sein
     flansch(p) -> (Maske, Richtung): wo der Flansch nicht senkrecht zur Flaeche steht
-    ohne(p) -> Maske: Randstuecke, an denen das Blech in Wirklichkeit durchlaeuft; dort keine Kante"""
+    ohne(p) -> Maske: Randstuecke, an denen das Blech in Wirklichkeit durchlaeuft; dort keine Kante
+    glatt: Richtungen laengs der Kante ueber so viele Punkte mitteln, wo die Flaeche unter der Kante knickt
+    reihen: Punktreihen im Flansch als Anteil der Tiefe; am Ende liegt oft ein dunkler Streifen, der sonst nach vorn auslaeuft"""
     p = P[ring]
     n = N[ring]
     k = len(ring)
     t = (np.roll(p, -1, 0) - np.roll(p, 1, 0)) if zu else np.gradient(p, axis=0)
+    weg = ohne(p) if ohne is not None else np.zeros(k, bool)
+    # Ende der Kante: Richtung nur aus dem Stueck, das sie fortsetzt
+    vor, nach = np.roll(weg, 1), np.roll(weg, -1)
+    for i in np.where(weg & (vor != nach))[0]:
+        t[i] = p[(i + 1) % k] - p[i] if vor[i] else p[i] - p[i - 1]
     t /= np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-9)
     q = np.cross(t, n) * flip
     q /= np.maximum(np.linalg.norm(q, axis=1, keepdims=True), 1e-9)
     V = []
     M = []
+    n0 = n
+    if glatt:
+        f = np.exp(-(np.arange(-3 * glatt, 3 * glatt + 1) ** 2) / (2.0 * glatt**2))
+        m_ = lambda a: sum(w * np.roll(a, j, 0) for w, j in zip(f, range(-3 * glatt, 3 * glatt + 1)))
+        w_ = weg[:, None]
+        q = np.where(w_, q, m_(np.where(w_, 0, q)))
+        n = np.where(w_, n, m_(np.where(w_, 0, n)))
+        n = n - (n * q).sum(1)[:, None] * q / np.maximum((q * q).sum(1), 1e-9)[:, None]
+        n, q = (a / np.maximum(np.linalg.norm(a, axis=1, keepdims=True), 1e-9) for a in (n, q))
     r = r(p)[:, None] if callable(r) else r
-    for a in np.linspace(0, np.pi / 2, stufen + 1):
-        V.append(p + r * (np.sin(a) * q + (np.cos(a) - 1) * n))
-        M.append(np.sin(a) * q + np.cos(a) * n)
+    tief = tief(p)[:, None] if callable(tief) else tief
     d = -n
+    bis = np.full((k, 1), np.pi / 2)
     if flansch is not None:
         w, e = flansch(p)
         d = np.where(w[:, None], e, d)
-        q = np.where(w[:, None], q - (q * e).sum(1)[:, None] * e, q)
+        # nur so weit drehen, bis die Rundung in den Flansch einlaeuft
+        z = np.arctan2(-(n * e).sum(1), (q * e).sum(1))[:, None]
+        bis = np.where(w[:, None], np.clip(z, 0.15, np.pi / 2), bis)
+    for j in range(stufen + 1):
+        a = bis * j / stufen
+        V.append(p + r * (np.sin(a) * q + (np.cos(a) - 1) * n))
+        M.append(np.sin(a) * q + np.cos(a) * n if j else n0)
+    if flansch is not None:
+        q = np.where(w[:, None], M[-1] - (M[-1] * e).sum(1)[:, None] * e, q)
         q /= np.maximum(np.linalg.norm(q, axis=1, keepdims=True), 1e-9)
-    V.append(V[-1] + tief * d)
-    M.append(q)
+    k_ = V[-1]
+    for a in reihen:
+        V.append(k_ + a * tief * d)
+        M.append(q)
     m = len(V)
     F = []
-    weg = ohne(p) if ohne is not None else np.zeros(k, bool)
     if weg.all():
         return np.zeros((0, 3)), np.zeros((0, 3)), np.zeros((0, 3), int)
     for j in range(m - 1):

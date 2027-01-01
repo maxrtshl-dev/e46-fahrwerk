@@ -19,6 +19,12 @@ const row = (el: number) => (el > KNEE ? ((90 - el) * CAP) / (90 - KNEE) : CAP +
  * Himmel blauer, als er ist; am Blech des Wagens lässt sich ablesen, wie es wirklich war (Maßstab: Fotos gegen Rechnung).
  */
 const LIFT = { low: 1.55, high: 2.9, mid: 0.3, top: 0.8, power: 0.6, tint: [1.08, 1, 0.86] as Rgb };
+/**
+ * Zwei Himmelsrichtungen, die kein Foto zeigt, aber der Lack: Vor dem Wagen stand heller, fast weißer Himmel
+ * (Lippe und Stoßstange spiegeln ihn), und rechts scheint durch die kahlen Bäume mehr Licht, als das Bild hergibt.
+ */
+const AHEAD = { x: 0.985, y: 0.174, gain: 1, grey: [0.96, 1, 1.07] as Rgb, mix: 0.75 };
+const TREES: Rgb = [0.05, 0.058, 0.076];
 /** Glanz der Fahrbahn bei streifendem Blick, Anteil des gespiegelten Himmels. */
 const SHEEN = 0.2;
 
@@ -50,11 +56,16 @@ const sst = (a: number, b: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
 };
-const lifted = (c: Rgb, z: number): Rgb => {
+const lifted = (c: Rgb, x: number, y: number, z: number): Rgb => {
   const lum = Math.min(LIFT.top, 0.3 * c[0] + 0.6 * c[1] + 0.1 * c[2]);
   const k = (LIFT.low + (LIFT.high - LIFT.low) * sst(0.1, 0.9, z)) * Math.pow(lum / LIFT.mid, LIFT.power);
   const w = sst(-0.03, 0.01, z);
-  return c.map((v, i) => v * (1 + w * (k * LIFT.tint[i]! - 1))) as Rgb;
+  const q = c.map((v, i) => v * (1 + w * (k * LIFT.tint[i]! - 1))) as Rgb;
+  const h = Math.hypot(x, y) || 1;
+  const a = sst(0.3, 0.95, (x * AHEAD.x + y * AHEAD.y) / h) * (1 - sst(0.75, 0.97, z)) * w;
+  const r = sst(0.25, 0.8, -y / h) * sst(0, 0.06, z) * (1 - sst(0.3, 0.6, z));
+  const l = 0.3 * q[0] + 0.6 * q[1] + 0.1 * q[2];
+  return q.map((v, i) => (v + (l * AHEAD.grey[i]! - v) * AHEAD.mix * a) * (1 + AHEAD.gain * a) + TREES[i]! * r) as Rgb;
 };
 
 /** Mittelwerte des Bodens als Strahldichte: Fahrbahn und Wiese. */
@@ -78,7 +89,7 @@ function photoSky(px: Uint8ClampedArray, w: number, h: number): EnvFn {
     const [fu, fv] = [u - i, v - j];
     const at = (a: number, b: number, k: number) => table[px[(Math.min(h - 1, b) * w + (a % w)) * 4 + k]!]!;
     const c = [0, 1, 2].map((k) => (at(i, j, k) * (1 - fu) + at(i + 1, j, k) * fu) * (1 - fv) + (at(i, j + 1, k) * (1 - fu) + at(i + 1, j + 1, k) * fu) * fv) as Rgb;
-    return lifted(scene(c), z);
+    return lifted(scene(c), x, y, z);
   };
 }
 
@@ -199,9 +210,15 @@ vec3 photo(vec3 d, float blur) {
   float v = el > ${KNEE}.0 ? (90.0 - el) * ${(CAP / (90 - KNEE)).toFixed(5)} : ${CAP}.0 + (${KNEE}.0 - el) * ${PPD.toFixed(5)};
   return scene(textureLod(uPano, vec2(atan(-d.y, d.x) * 0.15915494 + 0.5, v / ${ROWS}.0), log2(max(1.0, blur * uPanoAt.y))).rgb);
 }
-vec3 lift(vec3 c, float z) {
-  float k = mix(uPanoAt.z, uPanoAt.w, smoothstep(0.1, 0.9, z)) * pow(min(dot(c, vec3(0.3, 0.6, 0.1)), ${LIFT.top}) / ${LIFT.mid}, ${LIFT.power});
-  return c * mix(vec3(1.0), k * vec3(${LIFT.tint.map((v) => v.toFixed(3)).join(", ")}), smoothstep(-0.03, 0.01, z));
+vec3 lift(vec3 c, vec3 d) {
+  float w = smoothstep(-0.03, 0.01, d.z);
+  float k = mix(uPanoAt.z, uPanoAt.w, smoothstep(0.1, 0.9, d.z)) * pow(min(dot(c, vec3(0.3, 0.6, 0.1)), ${LIFT.top}) / ${LIFT.mid}, ${LIFT.power});
+  c *= mix(vec3(1.0), k * vec3(${LIFT.tint.map((v) => v.toFixed(3)).join(", ")}), w);
+  vec2 h = normalize(d.xy + 1e-5);
+  float a = smoothstep(0.3, 0.95, dot(h, vec2(${AHEAD.x}, ${AHEAD.y}))) * (1.0 - smoothstep(0.75, 0.97, d.z)) * w;
+  float r = smoothstep(0.25, 0.8, -h.y) * smoothstep(0.0, 0.06, d.z) * (1.0 - smoothstep(0.3, 0.6, d.z));
+  c = mix(c, dot(c, vec3(0.3, 0.6, 0.1)) * vec3(${AHEAD.grey.map((v) => v.toFixed(3)).join(", ")}), ${AHEAD.mix} * a) * (1.0 + ${AHEAD.gain.toFixed(3)} * a);
+  return c + vec3(${TREES.join(", ")}) * r;
 }
 const float SHEEN = ${SHEEN.toFixed(3)};
 // Kehrwert des Abstands der Kulisse in 1/mm: rechts eine Baumreihe längs der Straße, die Straße weiter, das Tal unendlich

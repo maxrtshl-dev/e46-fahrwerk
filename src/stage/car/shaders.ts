@@ -58,7 +58,7 @@ vec3 outside(vec3 p, vec3 d, float blur) {
     if (cover > 0.995) return g;
   }
   vec3 s = seen(p, d);
-  return mix(lift(photo(s, blur), s.z), g, cover);
+  return mix(lift(photo(s, blur), s), g, cover);
 }
 vec3 surround(vec3 p, vec3 d, float blur) {
   if (uPanoAt.x > 0.5) return outside(p, d, blur);
@@ -238,7 +238,7 @@ vec3 yonder(vec3 d) {
   vec3 s = seen(uEye, normalize(d + (a * cos(w) + b * sin(w)) * r));
   vec3 c = photo(s, uBack.y * 0.9);
   // Im Spiegelbild zählt die wirkliche Helligkeit des Himmels
-  return uBack.w > 0.5 ? c : lift(c, s.z);
+  return uBack.w > 0.5 ? c : lift(c, s);
 }
 vec3 photoBack(vec3 d, vec2 q, float t, vec2 gx, vec2 gy) {
   if (d.z > -1e-3 || uEye.z <= 0.0) return yonder(d);

@@ -4,6 +4,7 @@ Große Schatten rechnet die App zur Laufzeit. Fugen, Lampeninneres und Gitter si
 deshalb steht ihr Anteil fest in der Datei (1. Zusatzwert). Der 2. Zusatzwert ist das ungefähre
 Gesamtlicht mit Rädern und Boden; er steuert nur, wo der Vereinfacher Punkte behalten muss.
 """
+
 import json
 import sys
 
@@ -13,7 +14,10 @@ from trimesh.ray.ray_pyembree import RayMeshIntersector
 
 DURCHSICHTIG = {"glas", "klar", "linse"}
 # Blanke Schalen werfen sich das Licht gegenseitig zu: ihre Tiefe macht sie kaum dunkler
-BLANK = {"reflektor", "trichter", "fernschale", "blinkerglas"}
+BLANK = {"reflektor", "trichter", "fernschale", "blinkerglas", "nebelspiegel"}
+# Gitterstaebe stehen frei vor einem dunklen Loch; die Zierfuge liegt als Streifen auf dem Blech und wirft nichts
+FREI = {"gitter": 0.55}
+FLACH = {"nut"}
 REICHWEITE = 90.0
 STRAHLEN = 256
 
@@ -52,7 +56,7 @@ def main(pfad):
         n = np.frombuffer(daten, "<f4", k["n"] * 3, k["ab"] + k["n"] * 12).reshape(-1, 3)
         P.append(p)
         N.append(n)
-        if k["stoff"] not in DURCHSICHTIG:
+        if k["stoff"] not in DURCHSICHTIG and k["name"] not in FLACH:
             F.append(np.frombuffer(daten, "<u4", k["f"] * 3, k["ab"] + k["n"] * 32).reshape(-1, 3).astype(np.int64) + o)
         o += k["n"]
     P = np.vstack(P).astype(float)
@@ -80,13 +84,21 @@ def main(pfad):
     o = 0
     for k in kopf:
         uv = np.zeros((k["n"], 2), "<f4")
-        uv[:, 0] = offen[o : o + k["n"]] if k["stoff"] not in BLANK else 0.55 + 0.45 * offen[o : o + k["n"]]
+        m = 0.55 if k["stoff"] in BLANK else FREI.get(k["stoff"], 0.0)
+        uv[:, 0] = m + (1 - m) * offen[o : o + k["n"]]
         uv[:, 1] = licht[o : o + k["n"]]
         a = k["ab"] + k["n"] * 24
         daten[a : a + k["n"] * 8] = uv.tobytes()
         o += k["n"]
     open(pfad, "wb").write(vorn + bytes(daten))
-    print("Nahverdeckung", len(P), "Punkte, Mittel", round(float(offen.mean()), 3), "Quantile", np.quantile(offen, [0.02, 0.1, 0.5, 0.9]).round(2).tolist())
+    print(
+        "Nahverdeckung",
+        len(P),
+        "Punkte, Mittel",
+        round(float(offen.mean()), 3),
+        "Quantile",
+        np.quantile(offen, [0.02, 0.1, 0.5, 0.9]).round(2).tolist(),
+    )
 
 
 if __name__ == "__main__":

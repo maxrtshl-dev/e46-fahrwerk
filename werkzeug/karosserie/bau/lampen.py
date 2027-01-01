@@ -130,7 +130,9 @@ class Lampen(Wagen2):
         # Der Ring steht innen knapp am Glas und aussen rund 30 mm dahinter: schraeg von vorn deckt ihn dort der Steg ab
         schraeg = lambda d: lambda yz: nach_vorn(lambda a, b: g(a, b, -d), yz) - np.c_[26 * np.clip((-510 - yz[:, 0]) / 145, 0, 1.1), 0 * yz]
         ring = lambda Q, d: (*m1, Q, schraeg(d))
-        s.rund('chrom', 'lampenring', *s.schale([ring(*q) for q in ((71.5, 20), (71.6, 9), (71, 7), (69.6, 6), (68, 6.6), (67, 9), (66.7, 13))], oben))
+        s.rund(
+            'chrom', 'lampenring', *s.schale([ring(*q) for q in ((71.5, 20), (71.6, 9), (71, 7), (69.6, 6), (68, 6.6), (67, 9), (66.7, 13))], oben)
+        )
         s.rund('gehaeuse', 'lampenring', *s.schale([ring(*q) for q in ((66.7, 13), (65.6, 15.5), (64.2, 15))], oben))
         s.rund('chrom', 'lampenring', *s.schale([ring(*q) for q in ((64.2, 15), (63.4, 13.2), (62.2, 14), (61.6, 18))], oben))
         # Trichter: Querschnitte zwischen Ring (schraeg) und Linse (gerade)
@@ -156,7 +158,9 @@ class Lampen(Wagen2):
         s.rund(
             'gehaeuse',
             'fernkragen',
-            *s.schale([(*m2, 62.3 - 1.3 * k, lambda yz, k=k: v2(yz) * (1 - k) + np.c_[np.full(len(yz), x2), yz] * k) for k in np.linspace(0, 1, 6)], oben),
+            *s.schale(
+                [(*m2, 62.3 - 1.3 * k, lambda yz, k=k: v2(yz) * (1 - k) + np.c_[np.full(len(yz), x2), yz] * k) for k in np.linspace(0, 1, 6)], oben
+            ),
         )
         s.rund('fernschale', 'fern', *s.schale([(*m2, 8 + 53 * k, x2 - 74 * (1 - k**1.9)) for k in np.linspace(1, 0, 16)], oben))
         s.rund('chrom', 'birne', *fest([(9, x2 - 74), (9, x2 - 42), (7.5, x2 - 37), (0.2, x2 - 36)], m2))
@@ -213,7 +217,9 @@ class Lampen(Wagen2):
         j = j[np.argsort(j[:, 0])]
         p = Polygon(np.r_[q, j[(j[:, 0] > q[-1, 0] + 2)]]).buffer(0)
         # aussen endet sie an einer senkrechten Fuge unter der Leuchtenecke
-        k = sz(ort(np.array([aussen, aussen + 2.0]) - 1.6, s.se.basis_h(np.array([aussen, aussen]), np.array([483.0, 515.0])), np.array([483.0, 515.0])))
+        k = sz(
+            ort(np.array([aussen, aussen + 2.0]) - 1.6, s.se.basis_h(np.array([aussen, aussen]), np.array([483.0, 515.0])), np.array([483.0, 515.0]))
+        )
         d = (k[1] - k[0]) / np.linalg.norm(k[1] - k[0])
         k = np.r_[[k[0] - d * 60], [k[1] + d * 60]]
         p = p.difference(Polygon(np.r_[k, [k[1] + [200, 0]], [k[0] + [200, 0]]]))
@@ -230,8 +236,8 @@ class Lampen(Wagen2):
         i = np.searchsorted(s.sf.U, u)
         K = s.sf.P[np.clip(i, 0, len(s.sf.U) - 1), 0]
         n = Nn(u)
-        W = np.stack([np.c_[K[:, :2] - n * 11, K[:, 2] + dz] for dz in (-9, 4, 16)])
+        W = np.stack([np.c_[K[:, :2] - n * 11, K[:, 2] + dz] for dz in (-70, -9, 4, 16)])
         V, M, F = loft(W)
         for sg in (1, -1):  # auch von innen zu sehen, wenn der Blick flach durch die Fuge geht
-            s.rund('schwarz', 'fugengrund', V, sg * np.tile(np.c_[n, 0 * u], (3, 1)), F)
+            s.rund('schwarz', 'fugengrund', V, sg * np.tile(np.c_[n, 0 * u], (4, 1)), F)
         blech(T, g, A, Y, frei.difference(duese.buffer(1.3).difference(duese.buffer(-1.3))), saum=True, r=1.8, tief=10, um=True, ha=3, hb=3)

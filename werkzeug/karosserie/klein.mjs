@@ -28,6 +28,7 @@ const GUETE = {
   schwarzglas: [0.4, 2, 0.1, 110],
   klar: [0.25, 2.5, 0.12, 60],
   reflektor: [0.3, 5, 0.14, 40],
+  nebelspiegel: [0.3, 5, 0.14, 40],
   trichter: [0.3, 4, 0.12, 40],
   fernschale: [0.3, 4, 0.12, 40],
   blinkerglas: [0.35, 4, 0.1, 40],

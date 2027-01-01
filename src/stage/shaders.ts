@@ -81,8 +81,9 @@ uniform float uMetal;
 uniform float uRough;
 uniform float uCoat;     // Klarlack 0…1
 uniform float uCoatRough;
+uniform float uOwn;      // Verdeckte Spiegelung: 0 fast schwarz, 1 wieder dieselbe Fläche (Lack in Einzügen)
 uniform float uFlake;
-uniform int uKind;       // 0 glatt, 1 Reifenflanke, 2 Lauffläche, 3 Deckel, 4 Bremsscheibe, 5 Fotofläche, 6 Felgenbett, 7 Rückleuchte, 8 Streuoptik
+uniform int uKind;       // 0 glatt, 1 Reifenflanke, 2 Lauffläche, 3 Deckel, 4 Bremsscheibe, 5 Fotofläche, 6 Felgenbett, 7 Rückleuchte, 8 Streuoptik, 9 Plakette, 10 Nebelspiegel
 uniform sampler2D uSkin;
 uniform vec4 uSkinMap;   // Flanke: 1/Bogenlänge, Höhe in mm, Texel u, Texel v
 uniform vec4 uTread;     // Lauffläche: Teilung, halbe Breite, Tiefe, Drehsinn; Felgenbett: Schmutzfarbe, Menge
@@ -243,6 +244,8 @@ void main() {
       base *= mix(vec3(1.0), vec3(0.95, 0.42, 0.12), 0.7 * smoothstep(uPhotoMap.w, uPhotoMap.w * 0.5, d));
     }
   }
+  // Spiegel der Nebelleuchte: nur von vorn hell, schräg zeigt er sein eigenes schwarzes Gehäuse
+  if (uKind == 10) base *= mix(0.05, 1.0, smoothstep(0.62, 0.9, V.x));
   if (uFlake > 0.0) {
 #ifdef NEAR
     vec2 c = floor(vec2(vObj.x + vObj.y * 0.37, vObj.z + vObj.y * 0.61) * 2.2);
@@ -312,8 +315,11 @@ void main() {
   lit *= 1.0 - fc;
   // Was die Spiegelung verdeckt, ist selbst beleuchtet: ein Rest bleibt
   float m = max(so, ((so * 0.92 - 1.62) * so + 1.7) * so);
+  // Verdeckte Spiegelung auf Lack trifft meist wieder Lack (Einzüge der Öffnungen, Kehlen), beleuchtet wie der Punkt selbst;
+  // nach oben hin eher das dunkle Loch dahinter
+  vec3 own = mix(mirror * 0.06, base * vE.rgb * (smoothstep(0.0, 0.35, near) / (PI * max(open, 0.3))) * (f0 * ab.x + ab.y) * mix(1.0, 0.35, smoothstep(-0.2, 0.4, R.z)), uOwn);
   // Alpha trägt die Höhe über dem Boden: das Spiegelbild wird damit nach oben hin weicher
-  oCol = vec4(lit + mirror * mix(0.06, 1.0, m), max(vWorld.z, 0.0));
+  oCol = vec4(lit + mirror * m + own * (1.0 - m), max(vWorld.z, 0.0));
 #else
   vec3 mirror = envAt(R, uCoatRough) * fc * groundShade(vWorld, R, 0.05) + gloss * (1.0 - fc);
   lit *= 1.0 - fc;
