@@ -182,7 +182,7 @@ class Wagen3(Wagen2):
         for sg in (1,):
             pass
         loch = unary_union([s.o_nebel, s.o_gitter])
-        blech(T, PF.f, PF.U, PF.V, geb.difference(loch), saum=True, r=1.6, tief=14, nf=PF.n)
+        blech(T, PF.f, PF.U, PF.V, geb.difference(loch), saum=True, r=RUND, tief=14, nf=PF.n)
         # Nut als schmale Rille
         G = s.teil('gummi', 'nut')
         u = np.arange(0, 948, 14.0)

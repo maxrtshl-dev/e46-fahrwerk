@@ -2,7 +2,8 @@
 from felder import *
 import nase as NM
 
-SP = 2.1  # halbe Fugenbreite einschl. Rundung
+SP = 2.7  # halbe Fugenbreite einschl. Rundung
+RUND = 1.0  # Kantenrundung an den Fugen: offen bleiben 2 * (SP - RUND)
 FLANSCH = 12.0  # Tiefe der umgelegten Kante, am Radlauf die Boerdelkante (Annahme)
 
 
@@ -45,6 +46,20 @@ class Wagen:
         a = np.clip((u - 900) / 160, 0, 1)
         d = 4.2 * k * a * a * (3 - 2 * a)
         return h_voll(s.se, u, z) - d
+
+    def leiste_zm(s, x):
+        """Mitte der Stossleiste"""
+        return np.interp(-np.asarray(x, float), [364, 2440], [498, 557]) - 14
+
+    def leiste_h(s, x):
+        """halbe Hoehe der Stossleiste; vorn laeuft sie aus"""
+        q = np.clip((-np.asarray(x, float) - 318) / 70, 0, 1)
+        return 15.5 * q * q * (3 - 2 * q)
+
+    def blinkerform(s):
+        """Umriss der Seitenblinkleuchte in (u, z)"""
+        X = plane('seite', np.array([(1032, 1731), (1062.5, 1732.5), (1063, 1737), (1059.5, 1740.5), (1034, 1739), (1031.5, 1737)], float), 1, -842.0)
+        return Polygon(np.c_[ux(X[:, 0]), X[:, 2]]).buffer(-3).buffer(5)
 
     def griffloch(s, G=None):
         a = np.linspace(0, 2 * np.pi, 49)
@@ -183,7 +198,29 @@ class Wagen:
                 w |= (a > b.a0 + 1) & (a < b.a1 - 1) & (abs(r - b.r(np.clip(a, b.a0, b.a1))) < 3)
             return w, np.tile([0.0, 1.0, 0.0], (len(p), 1))
 
-        blech(T, g, U, V, geb, saum=True, r=1.7, tief=FLANSCH, um=True, flansch=flansch)
+        # Anbauteile decken das Blech zu. Dicht um sie herum liegt ein schmaler Ring im Netz,
+        # sonst zieht sich die Dunkelheit darunter als Keil ins sichtbare Blech
+        x = np.linspace(-318, -2520, 220)
+        leiste = lambda d: Polygon(G(np.r_[np.c_[ux(x), s.leiste_zm(x) + s.leiste_h(x) + d], np.c_[ux(x), s.leiste_zm(x) - s.leiste_h(x) - d][::-1]])).buffer(0)
+        bl = s.blinkerform()
+        blink = lambda d: Polygon(G(np.array(bl.buffer(d).exterior.coords)))
+        aussen = unary_union([leiste(2.5), blink(4.5)])
+        innen = unary_union([leiste(-3), blink(0.5)])
+        ring = [LineString(np.c_[x, s.leiste_zm(x) + q * (s.leiste_h(x) + d)]) for q in (-1, 1) for d in (2.5, -3)]
+        xb = lambda c: np.c_[ort(c[:, 0], s.hf(c[:, 0], c[:, 1]), c[:, 1])[:, 0], c[:, 1]]
+        ring += [LineString(xb(np.array(bl.buffer(d).exterior.coords))) for d in (4.5, 0.5)]
+        ring = unary_union([*ring, LineString([(-318, 480), (-318, 500)])])
+
+        def ohne(p):
+            # Hinter dem Seitenfenster geht die C-Saeule ohne Fuge in die Seitenwand ueber
+            c = (p[:, 0] < -2712) & (np.abs(p[:, 2] - zo(ux(p[:, 0]))) < 1.5)
+            return c | (distance(ring, shp_points(p[:, [0, 2]])) < 1.2)
+
+        k = dict(saum=True, r=lambda p: np.where(flansch(p)[0], 1.7, RUND), tief=FLANSCH, um=True, flansch=flansch, ohne=ohne)
+        for q in (geb.difference(aussen), geb.intersection(aussen).difference(innen)):
+            # Tankklappe nur rechts
+            blech(T, g, U, V, q, spieg=False, **k)
+            blech(T, g, U, V, q.union(tank.buffer(SP * 1.2)).buffer(0) if q.intersects(tank) else q, rechts=False, **k)
         s.U, s.V = U, V
         return geb
 
@@ -191,7 +228,11 @@ class Wagen:
         """Fensterausschnitt in (t,w) des Rahmens und als Raumkurve"""
         R = lad('linien8')
         d = lad('dach3d')['dlo2']
-        L = n_(R[('dlo', 'seite')], 160)
+        # Die Fotokante zittert: glaetten, an der engen hinteren Ecke vorsichtiger als am langen Bogen
+        L = n_(R[('dlo', 'seite')], 400)
+        b = np.r_[0, np.cumsum(np.linalg.norm(np.diff(L, axis=0), axis=1))]
+        w = np.clip((b / b[-1] - 0.1) / 0.08, 0, 1)[:, None]
+        L = glattlinie(L, 400, 5) * (1 - w) + glattlinie(L, 400, 17) * w
         X = s.ra
         # Seitenfoto: Strahl mit dem Band schneiden
         C, q = ray('seite', L)

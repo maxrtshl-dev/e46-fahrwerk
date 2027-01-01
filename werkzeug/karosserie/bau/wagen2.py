@@ -1,5 +1,10 @@
 # Rahmen, Dach, Scheiben, Seitenfenster, Haube
 from wagen1 import *
+from scipy.interpolate import RectBivariateSpline
+from scipy.ndimage import gaussian_filter
+from scipy.sparse import csr_matrix
+from scipy.sparse.linalg import spsolve
+from scipy.spatial import cKDTree
 
 
 def dach_flaeche(x, y):
@@ -14,6 +19,29 @@ def zylinderoffset(f, d, ha=2.0, hb=2.0):
         return f(a, b) + N * d
 
     return g
+
+
+HINTER = -2712.0  # ab hier nach hinten gehoert die Schulter zur Seitenwand
+
+
+def weich(x):
+    x = np.clip(x, 0, 1)
+    return x * x * (3 - 2 * x)
+
+
+def lotpunkt(f, gr, P, p):
+    """Parameter der Flaechenpunkte, die p am naechsten liegen: Start im Raster gr/P, dann Gauss-Newton"""
+    q = gr[cKDTree(P).query(p)[1]].copy()
+    for _ in range(25):
+        a, b = q[:, 0], q[:, 1]
+        e = p - f(a, b)
+        A = (f(a + 1e-3, b) - f(a - 1e-3, b)) / 2e-3
+        B = (f(a, b + 1e-2) - f(a, b - 1e-2)) / 2e-2
+        aa, ab, bb = (A * A).sum(1), (A * B).sum(1), (B * B).sum(1)
+        ea, eb = (A * e).sum(1), (B * e).sum(1)
+        d = aa * bb - ab**2
+        q = np.clip(q + 0.7 * np.c_[(bb * ea - ab * eb) / d, (aa * eb - ab * ea) / d], [0, -0.3], [1, 1])
+    return q
 
 
 class Wagen2(Wagen):
@@ -36,10 +64,48 @@ class Wagen2(Wagen):
         inv = LinearNDInterpolator(P[:, [0, 2]], gr)
         s.twinv = inv
         so = inv(np.c_[x, zo + 0.5])
-        so = so[~np.isnan(so[:, 0])]
+        so = so[~np.isnan(so[:, 0]) & (x > HINTER)]
         so = so[(so[:, 1] > -0.29)]
         t0 = float(R.tt[np.argmin(np.abs(R.I[:, 0] + 3535))])
         s.t_ende = t0
+        # Hinter dem Seitenfenster ist es ein Blech: Unterkante des Bandes ist die Oberkante der Seitenwand
+        xs = np.linspace(HINTER - 0.5, -3600, 160)
+        us = ux(xs)
+        zs = s.se.zo(us)
+        Sk = s.fseite(us, zs)
+        nS = np.cross(s.fseite(us + 2, zs - 1) - s.fseite(us - 2, zs - 1), s.fseite(us, zs) - s.fseite(us, zs - 2))
+        nS /= np.linalg.norm(nS, axis=1, keepdims=True)
+        sh = lotpunkt(f, gr, P, Sk)
+        k = sh[:, 0] < 0.9999
+        xs, Sk, nS, sh = xs[k], Sk[k], nS[k], sh[k]
+        so = np.r_[so, sh]
+        s.w_ende = float(np.interp(t0, sh[:, 0], sh[:, 1]))
+        baum = cKDTree(Sk)
+        luft = Sk - f(sh[:, 0], sh[:, 1])
+        s.stoss = np.linalg.norm(luft, axis=1)
+
+        def band(a, b):
+            """Band, dessen Unterkante hinten genau auf der Oberkante der Seitenwand liegt"""
+            a, b = np.broadcast_arrays(np.asarray(a, float), np.asarray(b, float))
+            e = np.stack([np.interp(a, sh[:, 0], luft[:, i]) for i in range(3)], -1)
+            q = (b - np.interp(a, sh[:, 0], sh[:, 1])) * np.interp(a, R.tt, R.W)
+            return f(a, b) + e * (weich(1 - q / 70) * weich((a - sh[0, 0]) / 0.01 + 0.5))[..., None]
+
+        s.band = band
+
+        def nband(a, b):
+            """Normale des Bandes, zur Schulter hin in die der Seitenwand uebergehend"""
+            n = normale(band, a, b, 0.002, 0.01, (0, 1), (-0.3, 1))
+            p = band(a, b)
+            d, i = baum.query(p)
+            w = weich(1 - d / 60) * weich((HINTER - p[:, 0]) / 90)
+            m = nS[i] * np.sign((nS[i] * n).sum(1, keepdims=True))
+            n = n * (1 - w)[:, None] + m * w[:, None]
+            return n / np.linalg.norm(n, axis=1, keepdims=True)
+
+        s.nband = nband
+        ende = cKDTree(band(np.full(200, t0), np.linspace(s.w_ende, 1, 200)))
+        ohne = lambda p: (baum.query(p)[0] < 6.0) & (p[:, 0] < HINTER + 1) | (ende.query(p)[0] < 1.5)
         au = Polygon([(0, -0.3), (t0, -0.3), (t0, 1), (0, 1)])
         unter = Polygon(np.r_[so, [(so[-1, 0], -1), (so[0, 0], -1)]]).buffer(0)
         tw = inv(Q[:, [0, 2]])
@@ -49,7 +115,7 @@ class Wagen2(Wagen):
         geb = au.difference(unary_union([unter, fenster]))
         geb = max(_r(geb), key=lambda g: g.area)
         s.band_geb = geb
-        blech(T, f, A, B, geb, saum=True, r=1.2, tief=9, ha=0.002, hb=0.01, um=True)
+        blech(T, band, A, B, geb, saum=True, r=RUND, tief=9, nf=nband, um=True, ohne=ohne)
         return geb
 
     def dach(s):
@@ -119,9 +185,17 @@ class Wagen2(Wagen):
         o = D.auf_T('front', n_(lad('linien8')[('ws_o', 'front')], 40))
         o = o[np.argsort(o[:, 1])]
         o = o[(o[:, 1] <= 0) & (o[:, 1] > -520)]
-        A = I[(I[:, 0] >= -1236)]
-        xb = np.array([(-650, -716), (-604, -640), (-556, -500), (-514, -320), (-494, -150), (-488, 0)], float)
+        # Scheibenfuss: knapp ueber der Kante, an der die Scheibe auf den Windlauf trifft
+        yb = np.linspace(-716, 0, 30)
+        lo, hi = np.full(30, -760.0), np.full(30, -440.0)
+        flach = D.T(hi, yb) + 9
+        for _ in range(40):
+            m = (lo + hi) / 2
+            h = D.T(m, yb) > flach
+            lo, hi = np.where(h, m, lo), np.where(h, hi, m)
+        xb = np.c_[gaussian_filter1d(lo, 1.5, mode='nearest'), yb]
         s.xb = xb
+        A = I[(I[:, 0] >= -1236) & (I[:, 0] < xb[0, 0] - 3)]
         ring = np.r_[A[:, :2] + [0, 5], o[:, :2] + [5, 0], [(o[-1, 0] + 5, 0)], xb[::-1]]
         poly = Polygon(ring).buffer(0)
         poly = max(_r(poly), key=lambda q: q.area)
@@ -174,13 +248,45 @@ class Wagen2(Wagen):
         po = Polygon(np.r_[oben, be[(be[:, 0] < oben[-1, 0]) & (be[:, 0] > oben[0, 0])]]).buffer(0)
         po = max(_r(po), key=lambda q: q.area)
         s.fpoly = po
-        ff = lambda d: (lambda x, z: np.stack([x, -D.G(x, z) + d, z], -1))
+        # Glasflaeche so verschieben, dass sie ringsum buendig am Ausschnitt ansteht
+        ix, iz = np.arange(-2800, -670, 10.0), np.arange(810, 1310, 10.0)
+        gx, gz = np.meshgrid(ix, iz, indexing='ij')
+        L = np.r_[oben, be]
+        o = gaussian_filter1d(np.clip(Q[:, 1] + D.G(Q[:, 0], Q[:, 2]), -2, 14), 2, mode='nearest')
+        o = np.where(Q[:, 2] < s.se.zo(ux(Q[:, 0])) + 12, 0, o)
+        o = np.r_[gaussian_filter1d(o, 2, mode='nearest'), np.zeros(len(be))]
+        fest = o[cKDTree(L).query(np.stack([gx, gz], -1))[1]]
+        innen = contains_xy(po.buffer(-6), gx, gz)
+        v = fest.copy()
+        nr = np.full(innen.shape, -1)
+        nr[innen] = np.arange(innen.sum())
+        i, j = np.where(innen)
+        r, c, w, b = [nr[i, j]], [nr[i, j]], [np.full(len(i), 4.0)], np.zeros(len(i))
+        for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            q = nr[i + di, j + dj]
+            m = q >= 0
+            r.append(nr[i, j][m])
+            c.append(q[m])
+            w.append(np.full(m.sum(), -1.0))
+            b += np.where(m, 0, fest[i + di, j + dj])
+        v[innen] = spsolve(csr_matrix((np.concatenate(w), (np.concatenate(r), np.concatenate(c)))), b)
+        S_ = RectBivariateSpline(ix, iz, gaussian_filter(v, 1.2, mode='nearest'))
+        s.fensterflaeche = lambda x, z: -D.G(x, z) + S_.ev(x, z)
+        ff = lambda d: (lambda x, z: np.stack([x, s.fensterflaeche(x, z) + d, z], -1))
         X = np.arange(-2780, -690, 22.0)
         Z = np.arange(830, 1300, 18.0)
         # Rahmenleiste rundum 19 mm, oben breiter; Scheibe 9 mm tiefer
-        rand = po.buffer(2).difference(po.buffer(-19))
         K = s.teil('schwarz', 'fensterrahmen')
-        blech(K, ff(1.5), X, Z, rand, saum=True, r=1.5, tief=9)
+        aus = po.buffer(2.5).exterior
+
+        def leiste(x, z):
+            # aussen unter das Blech getaucht, damit der Rahmen nicht durch den Lack sticht
+            t = distance(aus, shp_points(np.stack([x, z], -1)))
+            return np.stack([x, s.fensterflaeche(x, z) + 1.5 + 4 * np.clip(1 - t / 6, 0, 1), z], -1)
+
+        fx, fz = np.arange(-2780, -690, 12.0), np.arange(830, 1300, 12.0)
+        blech(K, leiste, fx, fz, po.buffer(2.5).difference(po.buffer(-3.5)), nf=lambda x, z: normale(ff(1.5), x, z))
+        blech(K, ff(1.5), fx, fz, po.buffer(-3.5).difference(po.buffer(-19)), saum=True, r=1.5, tief=9, ohne=lambda p: distance(aus, shp_points(p[:, [0, 2]])) < 10)
         bs = Polygon([(-1893, 1300), (-1958, 860), (-2042, 860), (-1990, 1300)])
         bs = Polygon([(-1846, 1290), (-1928, 860), (-2030, 860), (-1948, 1290)])
         s.bs = bs
@@ -192,14 +298,16 @@ class Wagen2(Wagen):
         blech(K, ff(7.0), X, Z, gl.intersection(bs).difference(fug))
         G = s.teil('gummi', 'fensterfuge')
         blech(G, ff(11.0), X, Z, gl.intersection(fug.buffer(6)))
-        # Schachtleiste an der Bruestung
-        L = np.c_[x, -D.G(x, s.se.zo(u)) + 0, s.se.zo(u)]
+        # Schachtleiste an der Bruestung, hinten bis in die Ecke
+        x = np.linspace(-700, oben[0, 0] + 4, 64)
+        u = ux(x)
         hz = s.se.basis_h(u, s.se.zo(u) - 0.5)
         Pk = ort(u, hz, s.se.zo(u))
         m = (x < oben[-1, 0] + 18) & (x > oben[0, 0] - 4)
         K = s.teil('schwarz', 'schacht')
         a = Pk[m]
-        b = np.c_[x[m], -D.G(x[m], a[:, 2] + 16) + 4, a[:, 2] + 16]
+        h = 16 - 9 * np.clip(1 - (x[m] - oben[0, 0]) / 40, 0, 1) ** 2
+        b = np.c_[x[m], s.fensterflaeche(x[m], a[:, 2] + h) + 4, a[:, 2] + h]
         c = (a + b) / 2 + [0, -3, 5]
         Sx = np.stack([a + [0, 1, -4], a + [0, 0, 1.5], c, b, b + [0, 9, -2]], 1)
         V, M, F = loft(Sx)
@@ -261,7 +369,7 @@ class Wagen2(Wagen):
         s.niere = po_n
         loch = unary_union([po_n, Polygon(np.array(po_n.exterior.coords) * [1, -1]).buffer(0)])
         T = s.teil('lack', 'haube')
-        blech(T, g, A, Y, ganz.difference(loch), saum=True, r=1.7, tief=13, spieg=False, ha=3.0, hb=3.0, um=True)
+        blech(T, g, A, Y, ganz.difference(loch), saum=True, r=RUND, tief=13, spieg=False, ha=3.0, hb=3.0, um=True)
         s.fh = g
 
 

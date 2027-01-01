@@ -13,7 +13,7 @@ from trimesh.ray.ray_pyembree import RayMeshIntersector
 
 DURCHSICHTIG = {"glas", "klar", "linse"}
 REICHWEITE = 90.0
-STRAHLEN = 96
+STRAHLEN = 256
 
 
 def lies(pfad):
@@ -65,12 +65,9 @@ def main(pfad):
     offen = np.zeros(len(P))
     licht = np.zeros(len(P))
     start = P + N * 0.35
-    rng = np.random.default_rng(1)
-    dreh = rng.uniform(0, 2 * np.pi, len(P))
-    for d in richtungen(STRAHLEN):
-        c, s = np.cos(dreh), np.sin(dreh)
-        x, y = d[0] * c - d[1] * s, d[0] * s + d[1] * c
-        D = T * x[:, None] + B * y[:, None] + N * d[2]
+    # Alle Punkte nehmen dieselben Richtungen: Nachbarn rauschen dann nicht gegeneinander
+    for x, y, z in richtungen(STRAHLEN):
+        D = T * x + B * y + N * z
         t = netz._scene.run(start.astype(np.float32), D.astype(np.float32), query="DISTANCE")
         offen += np.clip(t / REICHWEITE, 0, 1) ** 0.75
         t = ganz._scene.run((start + N * 1.5).astype(np.float32), D.astype(np.float32), query="DISTANCE")

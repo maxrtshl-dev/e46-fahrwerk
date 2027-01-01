@@ -63,8 +63,8 @@ const SURFACE: Record<string, { paint: Paint; kind?: number }> = {
   reflektor: { paint: P(0.82, 0.83, 0.84, 1, 0.16) },
   spiegelglas: { paint: P(0.72, 0.75, 0.77, 1, 0.03) },
   weiss: { paint: P(0.62, 0.62, 0.6, 0, 0.45, 0.3) },
-  rueckrot: { paint: P(0.3, 0.008, 0.012, 0.15, 0.32, 1, 0, 0.02), kind: 7 },
-  rueckklar: { paint: P(0.56, 0.55, 0.55, 0.5, 0.26, 1, 0, 0.02), kind: 7 },
+  rueckrot: { paint: P(0.4, 0.006, 0.011, 0.82, 0.3, 1, 0, 0.02), kind: 7 },
+  rueckklar: { paint: P(0.66, 0.66, 0.67, 0.85, 0.26, 1, 0, 0.02), kind: 7 },
   // Innen kommt nur an, was die getönten Scheiben durchlassen
   innen: { paint: P(0.009, 0.009, 0.0095, 0, 0.75) },
   leder: { paint: P(0.009, 0.0089, 0.0088, 0, 0.5) },
@@ -72,6 +72,8 @@ const SURFACE: Record<string, { paint: Paint; kind?: number }> = {
   unten: { paint: P(0.012, 0.012, 0.012, 0, 0.9) },
   radhaus: { paint: P(0.011, 0.011, 0.012, 0, 0.88) },
 };
+/** Reflektorschalen der Rückleuchten, mm: Lage der Klappenfuge und Breite innen/außen, Unterkante und Höhe je Reihe. */
+const LAMP = { along: new THREE.Vector4(2065.2, 70, 94, 0), rows: new THREE.Vector4(638, 66, 0, 0) };
 /** Durchsichtige Teile: Tönung (linear), Deckung bei senkrechtem Blick, Glanz. */
 const GLASS: Record<string, [number, number, number, number, number]> = {
   glas: [0.004, 0.005, 0.0048, 0.62, 1],
@@ -319,7 +321,11 @@ export class CarStage {
         });
       } else {
         const s = SURFACE[g.stoff] ?? SURFACE.schwarz!;
-        mat = material(kit, s.paint, { uKind: s.kind ?? 0, uCutTone: new THREE.Vector4(...INSIDE.body, FILLED.has(g.stoff) ? 1 : 0) });
+        mat = material(kit, s.paint, {
+          uKind: s.kind ?? 0,
+          uCutTone: new THREE.Vector4(...INSIDE.body, FILLED.has(g.stoff) ? 1 : 0),
+          ...(s.kind === 7 && { uTread: LAMP.along, uPhotoMap: LAMP.rows }),
+        });
         mat.side = g.stoff === "gitter" ? THREE.DoubleSide : THREE.FrontSide;
         opaque = Math.max(opaque, g.ab + g.n);
       }

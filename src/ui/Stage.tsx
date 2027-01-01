@@ -3,6 +3,7 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffec
 import * as THREE from "three";
 import { loadPack } from "../stage/pack";
 import { AXLES, FENDER, loadPhotoTexture, PhotoStage, type Axle, type PhotoView, type StageState } from "../stage/photoStage";
+import { compose, type Caption } from "./picture";
 
 export type Focus = "auto" | "front" | "rear";
 export interface Insets {
@@ -26,8 +27,8 @@ interface Placed {
 }
 
 export interface StageHandle {
-  /** Aktueller Ausschnitt als JPEG. */
-  picture: () => Promise<Blob | null>;
+  /** Bild zum Weitergeben als JPEG, auf Wunsch mit Bildzeile. */
+  picture: (caption?: Caption) => Promise<Blob | null>;
 }
 
 /** ?leicht: weniger Lichtproben, für sehr schwache Geräte und automatische Tests. */
@@ -170,16 +171,15 @@ export const Stage = forwardRef<StageHandle, Props>(function Stage({
   useImperativeHandle(
     ref,
     () => ({
-      picture: () =>
-        new Promise((ok) => {
-          const s = stage.current;
-          const el = canvas.current;
-          if (!s || !el) return ok(null);
-          // unmittelbar vor dem Auslesen neu zeichnen: der Puffer gilt nur für dieses Bild
-          s.dirty = true;
-          s.frame();
-          el.toBlob((b) => ok(b), "image/jpeg", 0.93);
-        }),
+      picture: async (caption) => {
+        const [s, el, b] = [stage.current, canvas.current, box.current];
+        if (!s || !el || !b) return null;
+        // unmittelbar vor dem Auslesen neu zeichnen: der Puffer gilt nur für dieses Bild
+        s.dirty = true;
+        s.frame();
+        const size = { width: b.clientWidth, height: b.clientHeight };
+        return compose(el, size, { x: 0, y: 0, ...size }, caption ?? null, null);
+      },
     }),
     [],
   );

@@ -207,9 +207,16 @@ void main() {
     base = mix(uBase, tex, uPhotoMap.w);
   }
   if (uKind == 7) {
-    // Leuchtenglas: feine Rippen hinter der glatten Deckscheibe
-    float f = 1.0 / (1.0 + 0.5 * fwidth(vObj.z) + 0.5 * fwidth(vObj.y));
-    N = normalize(N + vec3(0.0, 0.16 * sin(vObj.y * 0.9), 0.3 * sin(vObj.z * 0.72)) * f);
+    // Rückleuchte: glatte Deckscheibe mit feinen Rippen, dahinter Reflektorschalen mit ihren Stegen.
+    // Der Blick trifft sie versetzt, deshalb wandern sie beim Drehen unter dem Glas.
+    vec3 T = normalize(vec3(-N.y, N.x, 0.0)) * (vObj.y < 0.0 ? 1.0 : -1.0);
+    vec3 q = vObj - V * (22.0 / max(dot(N, V), 0.45));
+    vec2 along = 0.72 * abs(vec2(vObj.y, q.y)) + 0.69 * vec2(vObj.x, q.x) + uTread.x; // 0 an der Klappenfuge
+    vec2 bowl = vec2(fract(along.y / (along.y < 0.0 ? uTread.y : uTread.z)) - 0.5, fract((q.z - uPhotoMap.x) / uPhotoMap.y) - 0.5);
+    float fine = 1.0 / (1.0 + 1.2 * fwidth(along.x) + 1.2 * fwidth(vObj.z));
+    N = normalize(N - T * (bowl.x * 0.9 + 0.17 * fine * sin(along.x * 1.6)) - vec3(0.0, 0.0, bowl.y * 0.9 + 0.08 * fine * sin(vObj.z * 1.05)));
+    vec2 rim = smoothstep(vec2(0.5), vec2(0.465), abs(bowl));
+    base *= mix(0.5, 1.0, rim.x * rim.y) * (1.0 - 0.6 * smoothstep(2.4, 1.0, abs(vObj.z - uPhotoMap.x - 2.0 * uPhotoMap.y)));
   }
   if (uFlake > 0.0) {
 #ifdef NEAR

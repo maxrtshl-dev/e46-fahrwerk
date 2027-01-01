@@ -105,12 +105,12 @@ class Wagen4(Wagen3):
         L = np.array([(q(y), PF.vz([q(y)], z, vr[3][0], vr[6][0])[0]) for y, z in dicht(yd, 25)])
         diff = Polygon(L).buffer(0)
         s.diff = diff
-        blech(s.teil('lack', 'heckschuerze'), PF.f, PF.gu(), PF.V, PF.ganz(geb.difference(diff)), saum=True, r=1.6, tief=14, nf=PF.n, spieg=False)
+        blech(s.teil('lack', 'heckschuerze'), PF.f, PF.gu(), PF.V, PF.ganz(geb.difference(diff)), saum=True, r=RUND, tief=14, nf=PF.n, spieg=False)
         rippe = lambda a, v: PF.f(a, v) - PF.n(a, v) * (7 + 2.2 * np.clip(np.abs(((np.abs(a) / 14.0) % 2) - 1) * 2 - 0.5, 0, 1))[..., None]
         blech(s.teil('schwarz', 'diffusor'), rippe, np.arange(-420, 421, 3.5), PF.V, PF.ganz(diff.buffer(3)), spieg=False, um=True)
         # Nut
         G = s.teil('gummi', 'nut')
-        a = np.arange(0, UE - 4455, 14.0)
+        a = np.arange(0, UE - 4300, 14.0)
         v = np.full(len(a), (vr[2][0] + vr[2][1]) / 2)
         P = PF.f(a, v)
         N = PF.n(a, v)
@@ -144,10 +144,17 @@ class Wagen4(Wagen3):
         s.u_klappe = float(ur[-1])
         c = kurve([-3700, -3624, -3531, -3434, -3270, -3120, -3050], [933, 944, 958, 971, 985, 1003, 1012])
         drop = lambda y: 14 * (np.abs(y) / 620) ** 2 + 26 * (np.abs(y) / 620) ** 10
-        L = lambda x, y: c(x) - drop(y) * (1 - 0.15 * hs_((-x - 3400) / 150))
+        L0 = lambda x, y: c(x) - drop(y) * (1 - 0.15 * hs_((-x - 3400) / 150))
         I = s.ra.I
         i = np.argsort(I[:, 0])
         ye = lambda x: np.interp(x, I[i, 0], -I[i, 1]) - 2 * SP
+
+        def L(x, y):
+            # zum Rand hin auf die Hoehe des Seitenteils gezogen, damit das Deck buendig anschliesst
+            x, y = np.broadcast_arrays(np.asarray(x, float), np.abs(np.asarray(y, float)))
+            r = ye(np.maximum(x, -3553))
+            return L0(x, y) + (np.interp(x, I[i, 0], I[i, 2]) + 0.22 * 2 * SP - L0(x, r)) * hs_(1 - (r - y) / 220)
+
         s.deckel = L
         hu = np.array([(-3135, -560), (-3180, -450), (-3225, -300), (-3255, -150), (-3265, 0)], float)
         x0 = np.interp(yt, [0, 150, 300, 450, 560, 617], [-3289, -3279, -3249, -3203, -3155, -3118])
@@ -188,7 +195,7 @@ class Wagen4(Wagen3):
         fv = (840 - 640) / abs(float(PF.vz([300.0], 640, vr[7][1])[0] - PF.vz([300.0], 840, vr[7][1])[0]))
         s.puf = lambda p, d, k=fv: _sk(_sk(p, 1, k).buffer(d), 1, 1 / k)
         geb = rand.difference(M).difference(s.puf(IL, 1.6))
-        blech(s.teil('lack', 'klappe'), PF.f, PF.gu(), PF.V, PF.ganz(geb), saum=True, r=1.6, tief=12, nf=PF.n, spieg=False)
+        blech(s.teil('lack', 'klappe'), PF.f, PF.gu(), PF.V, PF.ganz(geb), saum=True, r=RUND, tief=12, nf=PF.n, spieg=False)
         # Schildmulde: Seiten und Grund
         c = dichter(np.array(M.exterior.coords), PF.U, PF.V)[:-1]
         c = np.array([q for q in c if q[0] > 0.5])
@@ -250,7 +257,7 @@ class Wagen4(Wagen3):
         Z = np.arange(620, 860, 5.0)
 
         def linse(teil, poly, f, A, B, n=None, sp=True, **k):
-            blech(teil, f, A, B, poly, saum=True, r=2.0, tief=9, spieg=sp, **k)
+            blech(teil, f, A, B, poly, saum=True, r=0.8, tief=9, spieg=sp, **k)
 
         klar = Polygon([(4600, 771), (5300, 768), (5300, 900), (4600, 900)])
         hin = p.buffer(-1.6)

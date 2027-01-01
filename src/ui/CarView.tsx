@@ -6,6 +6,7 @@ import { Orbit, type Pose, type Window } from "../stage/car/orbit";
 import { PLACES, type PlaceId } from "../stage/car/place";
 import { AXLES, CarStage, type CarStageState, type CutSpec, type Side } from "../stage/car/stage";
 import type { Measure } from "./measures";
+import { compose } from "./picture";
 import type { Focus, Insets, StageHandle, Tag } from "./Stage";
 
 /** ?leicht: weniger Lichtproben, für sehr schwache Geräte und automatische Tests. */
@@ -27,6 +28,8 @@ export interface CarViewHandle extends StageHandle {
   /** Seite des Wagens, die gerade zur Kamera zeigt. */
   side: () => Side;
 }
+/** Bild zum Weitergeben: Querformat, Rand um den Wagen; unten ist Platz für die Bildzeile. */
+const PRINT = { width: 1200, height: 750, insets: { top: 34, right: 34, bottom: 96, left: 34 } };
 /** Abstand der Achsen im Modell: so weit wandert die Schnittebene beim Wechsel. */
 const BASE = 2725;
 
@@ -187,23 +190,44 @@ export const CarView = forwardRef<CarViewHandle, Props>(function CarView({ place
   useImperativeHandle(
     ref,
     () => ({
-      picture: () =>
-        new Promise((ok) => {
-          const s = stage.current;
-          const el = canvas.current;
-          if (!s || !el) return ok(null);
-          s.dirty = true;
-          for (let i = 0; i < 12; i++) s.frame();
-          el.toBlob((b) => ok(b), "image/jpeg", 0.93);
-        }),
+      picture: async (caption) => {
+        const [s, el, r, w] = [stage.current, canvas.current, gl.current, win()];
+        if (!s?.visible || !el || !r || !w) return null;
+        // Mit Schnitt zählt der Blick, wie er ist, samt Maßen; sonst neu gerahmt im Querformat
+        const open = !!opened.current.cut;
+        const view: Window = open ? w : PRINT;
+        const { insets: i } = w;
+        const crop = open ? { x: i.left, y: i.top * 0.5, width: w.width - i.left - i.right, height: w.height - i.top * 0.5 - i.bottom } : { x: 0, y: 0, width: PRINT.width, height: PRINT.height };
+        // Nicht größer, als das Gerät ohnehin stemmt
+        const most = window.matchMedia("(pointer: coarse)").matches ? 2.2e6 : 4e6;
+        const k = Math.min(Math.max(dpr(), (open ? 1500 : 2400) / crop.width), Math.sqrt(most / (view.width * view.height)));
+        const was = [s.width, s.height, s.pixel] as const;
+        const size = (pw: number, ph: number, pixel: number, v: Window) => {
+          r.setSize(pw, ph, false);
+          s.setSize(pw, ph);
+          s.pixel = pixel;
+          s.setView(orbit.current.view(v));
+        };
+        // Alles in einem Zug: auf dem Bildschirm ist davon nichts zu sehen
+        size(Math.round(view.width * k), Math.round(view.height * k), k, view);
+        for (let n = 0; n < 24 && s.frame(); n++);
+        const shot = compose(el, view, crop, caption ?? null, open ? box.current : null);
+        size(...was, w);
+        s.frame();
+        loop();
+        return shot;
+      },
       look: (pose) => {
         orbit.current.go("auto", pose, performance.now(), calm() ? 0 : 1100);
         loop();
       },
       side: () => (Math.sin((orbit.current.pose.az * Math.PI) / 180) <= 0 ? "right" : "left"),
     }),
-    [loop],
+    [loop, win],
   );
+
+  // Handys geben den Grafikspeicher im Hintergrund frei: dann baut sich die Bühne neu auf
+  const [build, setBuild] = useState(0);
 
   // Zeichenfläche und Modell einmal anlegen
   useEffect(() => {
@@ -225,8 +249,22 @@ export const CarView = forwardRef<CarViewHandle, Props>(function CarView({ place
         setReady(true);
       })
       .catch(() => !off && onError());
+    const el = r.domElement;
+    const lost = (e: Event) => {
+      e.preventDefault();
+      cancelAnimationFrame(raf.current);
+      raf.current = 0;
+      stage.current = null;
+      setReady(false);
+      setShown(false);
+    };
+    const back = () => setBuild((n) => n + 1);
+    el.addEventListener("webglcontextlost", lost);
+    el.addEventListener("webglcontextrestored", back);
     return () => {
       off = true;
+      el.removeEventListener("webglcontextlost", lost);
+      el.removeEventListener("webglcontextrestored", back);
       cancelAnimationFrame(raf.current);
       raf.current = 0;
       stage.current?.dispose();
@@ -234,7 +272,7 @@ export const CarView = forwardRef<CarViewHandle, Props>(function CarView({ place
       r.dispose();
       gl.current = null;
     };
-  }, [onError]);
+  }, [onError, build]);
 
   // Anderer Ort: neues Licht, neuer Hintergrund
   useEffect(() => {

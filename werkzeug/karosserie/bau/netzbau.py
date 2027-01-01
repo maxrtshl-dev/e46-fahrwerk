@@ -148,9 +148,11 @@ def dichter(c, A, B):
     return np.concatenate(o)
 
 
-def bordel(P, N, ring, r=1.6, tief=11.0, stufen=3, zu=True, flip=1, flansch=None):
+def bordel(P, N, ring, r=1.6, tief=11.0, stufen=3, zu=True, flip=1, flansch=None, ohne=None):
     """Kante umlegen: Rundung nach aussen in die Fuge, dann Flansch nach innen. ring = Randfolge (Material links)
-    flansch(p) -> (Maske, Richtung): wo der Flansch nicht senkrecht zur Flaeche steht"""
+    r darf eine Funktion von p sein
+    flansch(p) -> (Maske, Richtung): wo der Flansch nicht senkrecht zur Flaeche steht
+    ohne(p) -> Maske: Randstuecke, an denen das Blech in Wirklichkeit durchlaeuft; dort keine Kante"""
     p = P[ring]
     n = N[ring]
     k = len(ring)
@@ -160,6 +162,7 @@ def bordel(P, N, ring, r=1.6, tief=11.0, stufen=3, zu=True, flip=1, flansch=None
     q /= np.maximum(np.linalg.norm(q, axis=1, keepdims=True), 1e-9)
     V = []
     M = []
+    r = r(p)[:, None] if callable(r) else r
     for a in np.linspace(0, np.pi / 2, stufen + 1):
         V.append(p + r * (np.sin(a) * q + (np.cos(a) - 1) * n))
         M.append(np.sin(a) * q + np.cos(a) * n)
@@ -173,8 +176,13 @@ def bordel(P, N, ring, r=1.6, tief=11.0, stufen=3, zu=True, flip=1, flansch=None
     M.append(q)
     m = len(V)
     F = []
+    weg = ohne(p) if ohne is not None else np.zeros(k, bool)
+    if weg.all():
+        return np.zeros((0, 3)), np.zeros((0, 3)), np.zeros((0, 3), int)
     for j in range(m - 1):
         for i in range(k if zu else k - 1):
+            if weg[i] and weg[(i + 1) % k]:
+                continue
             a, b = j * k + i, j * k + (i + 1) % k
             c, d = a + k, b + k
             F += [(a, b, d), (a, d, c)]
@@ -206,16 +214,20 @@ def ringrichtung(P, N, F, ring):
     return -1 if v > 0 else 1
 
 
-def blech(teil, f, A, B, gebiet=None, saum=None, r=1.6, tief=11.0, spieg=True, uv=None, flansch=None, **k):
+def blech(teil, f, A, B, gebiet=None, saum=None, r=1.6, tief=11.0, spieg=True, uv=None, flansch=None, ohne=None, rechts=True, **k):
     """Flaeche + umgelegte Kante in ein Teil, rechts und gespiegelt links"""
     for P, N, F, ri, q in netz(f, A, B, gebiet, **k):
-        teil.dazu(P, N, F, q)
+        if rechts:
+            teil.dazu(P, N, F, q)
         if spieg:
             teil.dazu(*spiegel(P, N, F), q)
         if saum:
             for ring in ri:
-                V, M, G = bordel(P, N, ring, r, tief, flip=ringrichtung(P, N, F, ring), flansch=flansch)
-                teil.dazu(V, M, G)
+                V, M, G = bordel(P, N, ring, r, tief, flip=ringrichtung(P, N, F, ring), flansch=flansch, ohne=ohne)
+                if not len(G):
+                    continue
+                if rechts:
+                    teil.dazu(V, M, G)
                 if spieg:
                     teil.dazu(*spiegel(V, M, G))
     return teil

@@ -186,7 +186,14 @@ export function App() {
 
   const save = async () => {
     setMenu(null);
-    const blob = await (spatial ? car : stage).current?.picture();
+    const row = (a: AxleKey) => {
+      const w = s.wheels[a];
+      const h = a === "front" ? s.heightFront : s.heightRear;
+      const g = camber(c, a);
+      const size = `${String(w.widthJ).replace(".", ",")}J × ${w.tire.slice(-2)} ET ${w.et}${w.spacer ? ` + ${w.spacer} mm` : ""}`;
+      return [size, w.tire, h !== null && `Höhe ${h} mm`, g !== null && `Sturz ${de(g, 1)}°`].filter(Boolean).join("   ·   ");
+    };
+    const blob = await (spatial ? car : stage).current?.picture({ title: `E46 Coupé · ${wheelName}`, rows: [["Vorn", row("front")], ["Hinten", row("rear")]] });
     if (blob) await saveFile(blob, "e46.jpg");
   };
 
