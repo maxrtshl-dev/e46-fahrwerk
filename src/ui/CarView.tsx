@@ -279,7 +279,7 @@ export const CarView = forwardRef<CarViewHandle, Props>(function CarView({ place
     Promise.all([loadBody(), findScenery(wide), cap])
       .then(([body, scenery, badge]) => {
         if (off) return;
-        stage.current = new CarStage(r, body, { place: first.current, scenery, ...(LIGHT ? { steps: 6, shadow: 512, showAfter: 2, still: 8, detail: 0.3, mirror: 0.2 } : { steps: phone ? 72 : 96, shadow: phone ? 1024 : 1536 }) });
+        stage.current = new CarStage(r, body, { place: first.current, scenery, ...(LIGHT ? { steps: 6, shadow: 512, showAfter: 2, still: 4, detail: 0.3, mirror: 0.2 } : { steps: phone ? 72 : 96, shadow: phone ? 1024 : 1536 }) });
         if (badge) stage.current.setCap(badge);
         setReady(true);
       })
