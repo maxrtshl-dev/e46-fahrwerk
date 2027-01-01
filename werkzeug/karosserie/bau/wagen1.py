@@ -2,7 +2,6 @@
 from felder import *
 import nase as NM
 
-SP = 2.7  # halbe Fugenbreite einschl. Rundung
 RUND = 1.0  # Kantenrundung an den Fugen: offen bleiben 2 * (SP - RUND)
 FLANSCH = 12.0  # Tiefe der umgelegten Kante, am Radlauf die Boerdelkante (Annahme)
 
@@ -28,7 +27,8 @@ class Wagen:
     def __init__(s):
         s.se = baue(False)
         s.fe = Felder(s.se)
-        s.ra = Rahmen(s.se)
+        s.he = Heckform(s.se)
+        s.ra = Rahmen(s.se, s.he)
         s.N = NM.Nase(lade('nase'))
         s.T = {}
         s.kurven = {}
@@ -39,10 +39,8 @@ class Wagen:
         return s.T[k]
 
     def hf(s, u, z, ring=True):
-        """Seitenflaeche; unter der Sicke springt sie nicht hart zurueck, sondern ueber die Hoehe des Absatzes"""
-        u, z = np.broadcast_arrays(np.asarray(u, float), np.asarray(z, float))
-        e = s.se.zs(u) - z
-        return h_voll(s.se, u, z, ring=ring) + np.where(e >= 0, np.clip(1 - e / STUFE, 0, 1), 0) * s.se.absatz(u)
+        """Aussenflaeche der Seite bis zur Mitte des Hecks"""
+        return s.he.h(u, z, ring)
 
     def leiste_zm(s, x):
         """Mitte der Stossleiste"""
@@ -81,14 +79,11 @@ class Wagen:
 
     def seite(s):
         fe = s.fe
-        zo = s.se.zo
-        zu = s.se.zu
-        zs = s.se.zs
+        he = s.he
+        fest = lambda g: lambda u: g(np.minimum(u, 5225.0))  # hinter der Ecke gibt es keine Sicke mehr
+        zo, zu, zs = fest(s.se.zo), fest(s.se.zu), fest(s.se.zs)
         f = s.fseite
-        ug = float(ux(-1804.0))
-        s.u_k = 5104.0
-        U = schritte(740, 5226, 22.0, [(float(ux(20)), 420, 10.0), (float(ux(-2725)), 420, 10.0)])
-        o = np.c_[U, zo(U) - 0.3]
+        U = schritte(740, UE, 22.0, [(float(ux(20)), 420, 10.0), (float(ux(-2725)), 420, 10.0), (5050, 130, 8.0)])
 
         # Gitter in (u, v): v = z normiert auf Sicke, damit eine Gitterlinie auf der Sicke liegt
         def z_(u, v):
@@ -140,14 +135,15 @@ class Wagen:
                 90,
                 96,
                 100,
+                107,
+                114,
+                122,
+                130,
             ]
         )
-        fug = lambda L, b=2 * SP: naht(G(dichter(np.asarray(L, float), U, V)), b)
         bv = G(fe.bv)
         bh = G(fe.bh)
-        ub = 1740
-        # Radlauf vorn unten hinten
-        au = Polygon([(740, -560), (5226, -560), (5226, 100), (740, 100)])
+        au = Polygon([(740, -560), (UE, -560), (UE, 130), (740, 130)])
 
         # Ausschnitte
         def kreis(b, a0, a1, z0):
@@ -170,14 +166,16 @@ class Wagen:
                 [(1973, 140)],
             ]
         ).buffer(0)
-        # Heck: Stossfaenger und Leuchte
-        hf = G(fe.heckfuge)
-        lv = G(fe.lv)
-        lu = G(fe.lu)
-        heck = Polygon(np.r_[[(4280, -700), (4280, hf[-1, 1])], hf[::-1], [(5300, hf[0, 1]), (5300, -700)]]).buffer(0)
-        ll = np.r_[lv, lu[1:]]
-        leuchte = Polygon(np.r_[ll, [(5300, ll[-1, 1]), (5300, ll[0, 1])]]).buffer(0)
-        s.leuchte = ll
+        # Heck: Stossfaenger, Leuchte und alles ueber Schulter, Bogenkante und Klappenfuge
+        q = np.linspace(4280, UE + 60, 300)
+        heck = Polygon(np.r_[G(np.c_[q, he.zfuge(q)]), [(UE + 60, -700), (4280, -700)]]).buffer(0)
+        leuchte = Polygon(G(dicht(he.leuchte(), 6)))
+        bogen = he.bogen()
+        kf = he.klappenfuge(SP)
+        kf = kf[kf[:, 1] < bogen[-1, 1] - 0.5]
+        kf = np.c_[he.u_y(kf[:, 0], kf[:, 1]), kf[:, 1]]
+        deckel = np.r_[[(700, 200), (700, 100), (he.uM, 100)], G(bogen)[1:], G(kf), [(UE + 60, float(v_(UE, kf[-1, 1]))), (UE + 60, 200)]]
+        deckel = Polygon(deckel).buffer(0)
         tv = naht(G(verl(fe.tv, 60, 60)))
         th = naht(G(verl(fe.th, 60, 60)))
         unten = Polygon(np.c_[np.r_[700, 5300, 5300, 700], [-700, -700, -540, -540]])
@@ -194,6 +192,7 @@ class Wagen:
                     kopf.buffer(SP - 0.6),
                     heck.buffer(SP * 0.9),
                     leuchte.buffer(SP),
+                    deckel,
                     tv,
                     th,
                     tb,
@@ -201,7 +200,6 @@ class Wagen:
                     unten,
                     sch,
                     s.griffloch(G),
-                    Polygon([(s.u_k + SP, -800), (5400, -800), (5400, 300), (s.u_k + SP, 300)]),
                 ]
             )
         )
@@ -244,12 +242,22 @@ class Wagen:
         nw = lambda u, v: normale(ga, u, v, 1.0, 1.0, (U[0], U[-1]), (V[0], V[-1]))
         nl = lambda u, v: -np.concatenate([np.broadcast_to(Nn(u), (*np.shape(u), 2)), np.zeros((*np.shape(u), 1))], -1)
 
+        knick = cKDTree(he.p(*dicht(bogen, 0.5).T))
+        # Netzpunkte laengs der Bogenkante, damit der Knick im Blech scharf bleibt
+        q = np.linspace(818, he.zM, 46)
+        q = np.r_[np.c_[he.ub(q), q], bogen[1:]]
+        e = np.gradient(q, axis=0)
+        e = np.c_[-e[:, 1], e[:, 0]] / np.linalg.norm(e, axis=1, keepdims=True)
+        k_ = np.concatenate([q + e * d for d in (-24, -15, -9, -5, -2.5, 0, 2.5, 5, 9, 15, 24)])
+
         def ohne(p):
             # Hinter dem Seitenfenster geht die C-Saeule ohne Fuge in die Seitenwand ueber
-            c = (p[:, 0] < -2712) & (np.abs(p[:, 2] - zo(ux(p[:, 0]))) < 1.5)
+            c = (p[:, 0] < -2712) & (p[:, 0] > -3560) & (np.abs(p[:, 2] - zo(ux(p[:, 0]))) < 1.5)
+            # an der Bogenkante ins Rahmenblech, in der Wagenmitte in die andere Haelfte
+            c |= (knick.query(p)[0] < 1.2) | (np.abs(p[:, 1]) < 0.5)
             return c | (distance(ring, shp_points(p[:, [0, 2]])) < 1.2)
 
-        k = dict(saum=True, r=lambda p: np.where(flansch(p)[0], 1.7, RUND), tief=FLANSCH, um=True, flansch=flansch, ohne=ohne)
+        k = dict(saum=True, r=lambda p: np.where(flansch(p)[0], 1.7, RUND), tief=FLANSCH, um=True, flansch=flansch, ohne=ohne, punkte=G(k_))
         blechfeld = geb.difference(lippe)
         for q, nf in ((blechfeld.difference(aussen), nw), (blechfeld.intersection(aussen).difference(innen), nw), (geb.intersection(lippe), nl)):
             # Tankklappe nur rechts

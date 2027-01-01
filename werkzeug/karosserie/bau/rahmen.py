@@ -1,5 +1,5 @@
 # Seitenrahmen: ein Band von der A-Saeule ueber den Dachholm und die C-Saeule bis zum Heck, zwischen Fensterflaeche/Schulter (aussen) und Scheiben-/Dach-/Deckelkante (innen)
-from seite import *
+from heckform import *
 import dach as DM
 from scipy.interpolate import PchipInterpolator, CubicSpline, make_smoothing_spline, LinearNDInterpolator
 from scipy.ndimage import gaussian_filter1d
@@ -32,8 +32,8 @@ R8 = lade('linien8')
 FUSS = -742.0  # x, ab dem die A-Saeule nach vorn die Scheibe verlaesst
 
 
-def innen():
-    """innere Leitkurve I: Scheibenrand, Dachleiste, Heckscheibe, Deckelkante"""
+def innen(ende):
+    """innere Leitkurve I: Scheibenrand, Dachleiste, Heckscheibe, Klappenfuge bis zum Punkt ende"""
     n = lambda L, m, a=0, b=1: L[np.linspace(a * (len(L) - 1), b * (len(L) - 1), m).round().astype(int)]
     A = D.auf_T('front', n(R8[('ws_r', 'front')], 30, 0.0, 0.93))
     A = A[np.argsort(-A[:, 0])]
@@ -48,26 +48,29 @@ def innen():
     y = (y[0] + y[1]) / 2
     y = np.polyval(np.polyfit(xs + 1600, y, 3), xs + 1600)
     B = np.c_[xs, y, D.T(xs, y)]
-    xc = np.array([-2050, -2200, -2350, -2470])
-    yc = np.array([-501, -505, -510, -515.0])
+    xc = np.array([-2050, -2200, -2350, -2470, -2525, -2562])
+    yc = np.array([-501, -505, -510, -516, -522, -533.0])
     C = np.c_[xc, yc, D.T(xc, yc)]
-    hu = n(R8[('hs_u', 'seite')], 24, 0.0, 0.98)[::-1]
-    yy = np.full(24, -550.0)
-    for _ in range(3):
-        X = np.stack([plane('seite', hu[i : i + 1], 1, yy[i])[0] for i in range(24)])
-        yy = -(515 + (1243 - X[:, 2]) * 75 / 268)
-    X[:, 2] = (X[:, 2] + D.T(X[:, 0], X[:, 1])) / 2
-    R7 = lad('linien7')
-    df = n(R7[('deckel_f', 'seite')], 7)[::-1]
-    yd = np.linspace(-604, -622, 7)
-    E = np.stack([plane('seite', df[i : i + 1], 1, yd[i])[0] for i in range(7)])
-    E = E[1:]
-    E = np.r_[E, [(-3590, -622, 914)]]
-    return glattlinie(np.r_[A, B, C, X, E], 700, 9)
+    # Heckscheibe und Klappenfuge: gemessen ist die Mitte der dunklen Linie, das Blech endet davor
+    X, E = MASS['scheibe_xyz'], MASS['deckelfuge_xyz'][:-1]
+    X = np.c_[X[:, 0], -X[:, 1] - 3.5, X[:, 2]]
+    E = np.c_[E[:, 0], -E[:, 1] - SP, E[:, 2]]
+    return glattlinie(np.r_[A, B, C, X, E, [ende]], 700, 9)
 
 
-def aussen(se):
-    """aeussere Leitkurve O auf der Fensterflaeche innerhalb des Rahmens, hinten auf der Schulter"""
+_R = MASS['scheibe_xyz']
+_K = np.clip(_R[:, 2] - 4 - D.T(_R[:, 0], -_R[:, 1]), -3, 9)
+
+
+def heckglas(x, y):
+    """Heckscheibe: Die Dachmessung kennt ihren Rand nur von der Seite; hier auf den gemessenen Rand gezogen"""
+    x, y = np.broadcast_arrays(np.asarray(x, float), np.asarray(y, float))
+    k = np.interp(-x, np.r_[2541, -_R[:, 0]], np.r_[0, _K])
+    return D.T(x, y) + k * np.minimum(np.abs(y) / np.interp(-x, -_R[:, 0], _R[:, 1]), 1.06) ** 2
+
+
+def aussen(se, he):
+    """aeussere Leitkurve O auf der Fensterflaeche innerhalb des Rahmens, hinten auf der Schulter bis zur Bogenkante"""
     K = np.array(
         [
             (SAEULE_H[0], SAEULE_H[2] + 1.5),
@@ -91,11 +94,13 @@ def aussen(se):
     y = -D.G(K[:, 0], K[:, 1])
     y += (SAEULE_H[1] - y[0]) * np.clip((K[:, 0] + 900) / 196, 0, 1)
     A = np.c_[K[:, 0], y, K[:, 1]]
-    x = np.array([-2820, -2920, -3040, -3170, -3300, -3430, -3530, -3590])
-    u = ux(x)
+    u = np.linspace(float(ux(-2820)), he.uM, 60)
     z = se.zo(u)
-    B = ort(u, se.basis_h(u, z - 0.01), z)
-    return glattlinie(np.r_[A, B], 700, 16)
+    B = ort(u, he.h(u, z - 0.01), z)
+    # An der Heckecke biegt die Schulter eng ein: dort kaum glaetten
+    L, E = (glattlinie(np.r_[A, B], 700, q) for q in (16, 3))
+    w = hs_((-L[:, :1] - 3000) / 250)
+    return L * (1 - w) + E * w
 
 
 class Rahmen:
@@ -115,7 +120,7 @@ class Rahmen:
         (-2920, None),
         (-3170, None),
         (-3430, None),
-        (-3590, None),
+        (-3552, None),
     ]
     PI = [
         (SAEULE_V[0], None),
@@ -132,14 +137,17 @@ class Rahmen:
         (-3040, None),
         (-3165, None),
         (-3310, None),
-        (-3500, None),
+        (-3492, None),
         (-3590, None),
     ]
 
-    def __init__(s, se):
+    def __init__(s, se, he):
         s.se = se
-        O_ = aussen(se)
-        I_ = innen()
+        s.ende = None
+        kante = he.bogen()
+        kante = he.p(kante[:, 0], kante[:, 1])
+        O_ = aussen(se, he)
+        I_ = innen(kante[-1])
         s.O_, s.I_ = O_, I_
         # Am Fuss loest sich die Saeule von der Scheibe und laeuft gerade auf den Kotfluegel zu
         I_ = I_[I_[:, 0] < FUSS]
@@ -169,9 +177,10 @@ class Rahmen:
         Gz = (D.G(x, z + e) - D.G(x, z - e)) / (2 * e)
         nG = np.stack([Gx, np.ones(n), Gz], 1) * [1, 1, 1]
         nG = np.stack([-Gx, -np.ones(n), -Gz], 1)
-        u = ux(x)
-        hz = (se.basis_h(u, se.zo(u) - 1) - se.basis_h(u, se.zo(u) - 9)) / 8
-        nS = np.concatenate([Nn(u), (-hz)[:, None]], 1)
+        u = np.minimum(ux(x), he.uM)
+        zo = se.zo(u)
+        nS = -np.cross(he.p(u, zo - 2) - he.p(u - 4, zo - 2), he.p(u - 2, zo - 1) - he.p(u - 2, zo - 9))
+        nS *= np.sign((nS[:, :2] * Nn(u)).sum(1))[:, None]
         w = np.clip((-x - 2600) / 250, 0, 1)[:, None]
         w = w * w * (3 - 2 * w)
         nG /= np.linalg.norm(nG, axis=1, keepdims=True)
@@ -180,9 +189,9 @@ class Rahmen:
         nO /= np.linalg.norm(nO, axis=1, keepdims=True)
         s.nO = gaussian_filter1d(nO, 10, axis=0, mode='nearest')
         x, y = s.I[:, 0], s.I[:, 1]
-        xe = np.clip(x, -3080, FUSS)
-        Tx = (D.T(xe + e, y) - D.T(xe - e, y)) / (2 * e)
-        Ty = (D.T(xe, y + e) - D.T(xe, y - e)) / (2 * e)
+        xe = np.clip(x, -3060, FUSS)
+        Tx = (heckglas(xe + e, y) - heckglas(xe - e, y)) / (2 * e)
+        Ty = (heckglas(xe, y + e) - heckglas(xe, y - e)) / (2 * e)
         w = np.clip((-x - 3010) / 140, 0, 1)
         w = w * w * (3 - 2 * w)
         Tx = Tx * (1 - w) + 0.09 * w
@@ -199,6 +208,11 @@ class Rahmen:
         s.kO = np.interp(tt, [0, 0.2, 0.45, 0.62, 0.8, 1], [1.25, 1.2, 1.05, 1.45, 1.35, 1.1])
         s.kI = np.interp(tt, [0, 0.2, 0.45, 0.62, 0.8, 1], [0.55, 0.6, 0.8, 0.55, 0.8, 0.9])
         s.tt = tt
+        # Der letzte Querschnitt liegt auf der gemessenen Bogenkante
+        w = np.linspace(0, 1, 200)
+        E = s.P(np.ones(200), w)
+        a, b = (bogenlaenge(q) for q in (E, kante))
+        s.ende = np.stack([np.interp(a / a[-1], b / b[-1], kante[:, i]) for i in range(3)], 1) - E
         M = s.P(np.repeat(np.linspace(0, 1, 160)[:, None], 30, 1), np.repeat(np.linspace(-0.02, 1, 30)[None], 160, 0))
         q = M.reshape(-1, 3)
         sw = np.stack(np.meshgrid(np.linspace(0, 1, 160), np.linspace(-0.02, 1, 30), indexing='ij'), -1).reshape(-1, 2)
@@ -221,7 +235,11 @@ class Rahmen:
         h1 = w**3 - 2 * w**2 + w
         h2 = -2 * w**3 + 3 * w**2
         h3 = w**3 - w**2
-        return h0 * O1 + h1 * a + h2 * I1 + h3 * b
+        P = h0 * O1 + h1 * a + h2 * I1 + h3 * b
+        if s.ende is not None:
+            q = np.linspace(0, 1, len(s.ende))
+            P = P + np.stack([np.interp(w[..., 0], q, s.ende[:, i]) for i in range(3)], -1) * hs_((t - 0.9) / 0.1)[..., None]
+        return P
 
     def tw(s, xz):
         return s.inv(np.asarray(xz, float))
@@ -229,7 +247,7 @@ class Rahmen:
 
 if __name__ == '__main__':
     se = baue(False)
-    r = Rahmen(se)
+    r = Rahmen(se, Heckform(se))
     print('Breite', r.W[::70].round())
     f = lambda a: np.round(a).astype(int).tolist()
     for t in np.linspace(0, 1, 13):

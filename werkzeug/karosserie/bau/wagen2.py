@@ -77,20 +77,17 @@ class Wagen2(Wagen):
         so = inv(np.c_[x, zo + 0.5])
         so = so[~np.isnan(so[:, 0]) & (x > HINTER)]
         so = so[(so[:, 1] > -0.29)]
-        t0 = float(R.tt[np.argmin(np.abs(R.I[:, 0] + 3535))])
-        s.t_ende = t0
         # Hinter dem Seitenfenster ist es ein Blech: Unterkante des Bandes ist die Oberkante der Seitenwand
-        xs = np.linspace(HINTER - 0.5, -3600, 160)
-        us = ux(xs)
+        us = np.linspace(float(ux(HINTER - 0.5)), s.he.uM, 160)
         zs = s.se.zo(us)
         Sk = s.fseite(us, zs)
         nS = np.cross(s.fseite(us + 2, zs - 1) - s.fseite(us - 2, zs - 1), s.fseite(us, zs) - s.fseite(us, zs - 2))
         nS /= np.linalg.norm(nS, axis=1, keepdims=True)
         sh = lotpunkt(f, gr, P, Sk)
-        k = sh[:, 0] < 0.9999
-        xs, Sk, nS, sh = xs[k], Sk[k], nS[k], sh[k]
+        sh[-1] = 1, 0
+        k = np.r_[sh[:-1, 0] < 0.9995, True]
+        Sk, nS, sh = Sk[k], nS[k], sh[k]
         so = np.r_[so, sh]
-        s.w_ende = float(np.interp(t0, sh[:, 0], sh[:, 1]))
         baum = cKDTree(Sk)
         luft = Sk - f(sh[:, 0], sh[:, 1])
         s.stoss = np.linalg.norm(luft, axis=1)
@@ -115,9 +112,9 @@ class Wagen2(Wagen):
             return n / np.linalg.norm(n, axis=1, keepdims=True)
 
         s.nband = nband
-        ende = cKDTree(band(np.full(200, t0), np.linspace(s.w_ende, 1, 200)))
+        ende = cKDTree(band(np.ones(200), np.linspace(0, 1, 200)))
         ohne = lambda p: (baum.query(p)[0] < 6.0) & (p[:, 0] < HINTER + 1) | (ende.query(p)[0] < 1.5)
-        au = Polygon([(0, -0.3), (t0, -0.3), (t0, 1), (0, 1)])
+        au = Polygon([(0, -0.3), (1, -0.3), (1, 1), (0, 1)])
         unter = Polygon(np.r_[so, [(so[-1, 0], -1), (so[0, 0], -1)]]).buffer(0)
         tw = inv(Q[:, [0, 2]])
         d = tw[~np.isnan(tw[:, 0])]
@@ -255,23 +252,24 @@ class Wagen2(Wagen):
             G.dazu(*band(P, N, [(-b, -3), (-b * 0.7, h * 0.7), (0, h), (b * 0.7, h * 0.7), (b, -3)], True))
 
         dichtung(ganz, flaeche)
-        # Heckscheibe
-        f = lambda x, y: dach_flaeche(x, y) - [0, 0, 2.0]
-        H = I[(I[:, 0] < -2508) & (I[:, 0] > -3088)]
-        hu = np.array([(-3135, -560), (-3180, -450), (-3225, -300), (-3255, -150), (-3265, 0)], float)
-        ring = np.r_[s.ho[::-1] + [-5, 0], H[:, :2] + [0, 6], hu]
+        # Heckscheibe: unten taucht sie unter die Vorderkante der Klappe
+        glas = lambda x, y: np.stack([x, y, heckglas(x, y)], -1)
+        f = lambda x, y: glas(x, y) - [0, 0, 2.0]
+        H = I[(I[:, 0] < -2508) & (I[:, 0] > -3078)]
+        hu = MASS['deckel_vorn_xy'][::-1] * [1, -1] - [14, 0]
+        ring = np.r_[s.ho[::-1] + [-5, 0], H[:, :2] + [0, 6], [(-3125, -626)], hu]
         poly = Polygon(ring).buffer(0)
         poly = max(_r(poly), key=lambda q: q.area)
         ganz = unary_union([poly, Polygon(np.array(poly.exterior.coords) * [1, -1]).buffer(0)]).buffer(0.5).buffer(-0.5).buffer(-18).buffer(18)
         s.hs = ganz
         X2 = np.arange(-3290, -2480, 22.0)
-        inn = ganz.buffer(-24)
+        inn = ganz.buffer(-26)
         T = s.teil('glas', 'heckscheibe')
         blech(T, f, X2, Y, inn, spieg=False)
         K = s.teil('schwarzglas', 'heckscheibe')
         blech(K, f, X2, Y, ganz.buffer(3).difference(inn), spieg=False)
         X = X2
-        dichtung(ganz, dach_flaeche)
+        dichtung(ganz, glas)
 
     def fenster(s):
         """Seitenfenster: Glas auf der Fensterflaeche, schwarzer Rahmen, B-Saeule"""
