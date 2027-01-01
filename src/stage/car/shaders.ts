@@ -1,6 +1,7 @@
 // Shader der drehbaren Bühne: Licht je Netzpunkt, Boden, Scheiben, Bildausgabe.
 import { FRAG } from "../shaders";
 import { GRAIN_TILE } from "./place";
+import { SCENERY_GLSL } from "./scenery";
 
 /** Umgebung nachschlagen, mit Standort (unter einer Lichtdecke wandern Spiegelungen über den Lack) und Unschärfe. */
 const SKY_GLSL = /* glsl */ `
@@ -39,7 +40,26 @@ float floorShade(vec3 p, vec3 d, float soft, float rough) {
   float s = dot(floorE(p.xy + d.xy * t, lod), vec3(0.333)) / dot(uFloorOpen, vec3(0.333));
   return mix(s, 1.0, smoothstep(-soft, soft, d.z));
 }
+${SCENERY_GLSL}
+/** Boden und Landschaft in der Spiegelung, aus den Fotos. */
+vec3 outside(vec3 p, vec3 d, float blur) {
+  vec3 s = seen(p, d);
+  vec3 up = lift(photo(s, blur), s.z);
+  if (d.z > -0.004) return up;
+  float t = max(p.z, 2.0) / -d.z;
+  vec2 q = p.xy + d.xy * t, m = q * 1e-3, b = banks(m.x);
+  float left = m.y - b.y, w = max(b.x - m.y, left);
+  float cover = reachOf(q) * (1.0 - smoothstep(3.0, 3.7, left));
+  if (cover <= 0.0) return up;
+  float wide = max(blur, 0.012) * t * 1e-3;
+  vec3 g = terrain(m, w, step(b.x - m.y, left), vec2(wide / max(-d.z, 0.1), 0.0), vec2(0.0, wide));
+  float low = 1.0 + d.z;
+  vec3 f = seen(vec3(q, 0.0), vec3(d.xy, -d.z));
+  g = g * floorE(q, log2(1.0 + blur * t * 0.12)) / uFloorOpen + lift(photo(f, 0.08), f.z) * (SHEEN * low * low * low * (1.0 - 0.7 * step(0.0, w)));
+  return mix(up, g, cover);
+}
 vec3 surround(vec3 p, vec3 d, float blur) {
+  if (uPanoAt.x > 0.5) return outside(p, d, blur);
   vec3 up = room(p, vec3(d.xy, max(d.z, 0.0)), blur);
   float h = 0.004 + blur * 0.6;
   if (d.z > h) return up;
@@ -191,10 +211,65 @@ float soft(vec2 p) {
   #define H(o) fract(sin(dot(i + o, vec2(127.1, 311.7))) * 43758.5453)
   return mix(mix(H(vec2(0, 0)), H(vec2(1, 0)), f.x), mix(H(vec2(0, 1)), H(vec2(1, 1)), f.x), f.y);
 }
+/** Spiegelbild im feuchten Film; h = Neigung der Körnung. */
+vec3 mirrored(vec2 q, vec2 h, float t, float nv) {
+  vec4 m = uMirrorMat * vec4(q, 0.0, 1.0);
+  vec2 uv = m.xy / m.w * 0.5 + 0.5 + h * 0.012;
+  float far = max(textureLod(uMirror, uv, 4.5).a, 4.0) / nv;
+  float wide = uGround.z * far / (t + far) * uMirrorPx * 0.8;
+  float side = max(wide * clamp(1.6 * nv, 0.2, 1.0), 1.0);
+  vec2 px = 1.0 / vec2(textureSize(uMirror, 0));
+  vec3 r = vec3(0.0);
+  float sum = 0.0;
+  for (int i = -4; i <= 4; i++) {
+    float k = float(i) / 4.0, w = exp(-2.2 * k * k);
+    r += textureLod(uMirror, uv + vec2(0.0, k * wide * px.y), log2(max(side, wide * 0.24))).rgb * w;
+    sum += w;
+  }
+  return r / sum;
+}
+/** Landschaft und Straße aus den Fotos. */
+vec3 photoBack(vec3 d, vec2 q, float t, vec2 gx, vec2 gy) {
+  vec3 a = normalize(vec3(-d.y, d.x, 0.0)), b = cross(d, a), far = vec3(0.0);
+  for (int i = 0; i < 5; i++) {
+    float w = float(i) * 2.39996 + uBack.z * 7.0, r = sqrt((float(i) + 0.5) / 5.0) * uBack.y;
+    vec3 s = seen(uEye, normalize(d + (a * cos(w) + b * sin(w)) * r));
+    vec3 c = photo(s, uBack.y * 0.8);
+    // Im Spiegelbild zählt die wirkliche Helligkeit des Himmels
+    far += uBack.w > 0.5 ? c : lift(c, s.z);
+  }
+  far /= 5.0;
+  if (d.z > -1e-3 || uEye.z <= 0.0) return far;
+  vec2 m = q * 1e-3, e = banks(m.x);
+  float left = m.y - e.y, w = max(e.x - m.y, left), cover = reachOf(q);
+  // Links fällt das Bankett nach einem Streifen Gras zum Tal hin ab; weiter vorn und hinten wird der Streifen breiter
+  float away = abs(m.x + 1.36);
+  float brink = max(3.5, 0.6 * away - 1.0 - e.y) + (0.5 + 0.05 * away) * (grainy(vec2(m.x * 0.9, 2.0)) - 0.5) + 0.3 * (grainy(vec2(m.x * 3.1, 9.0)) - 0.5) + 0.2 * (grainy(vec2(m.x * 11.0, 5.0)) - 0.5);
+  if (left > brink) {
+    const float fall = 0.5;
+    float y0 = (e.y + brink) * 1e3, den = -(d.z + fall * d.y);
+    if (den < 1e-3) return far;
+    t = (uEye.z + fall * (uEye.y - y0)) / den;
+    q = uEye.xy + d.xy * t;
+    m = q * 1e-3;
+    w = brink + (m.y - y0 * 1e-3) * 1.118;
+    cover = 1.0 - smoothstep(12000.0, 20000.0, t);
+  }
+  if (cover <= 0.0) return far;
+  float nv = max(-d.z, 0.02), low = 1.0 - nv;
+  vec3 c = terrain(m, w, step(e.x - m.y, left), gx * 1e-3, gy * 1e-3) * floorE(q, 0.0) / uFloorOpen;
+  if (uBack.w > 0.5) c += mirrored(q, vec2(0.0), t, nv) * uGround.y * low * low * low * (1.0 - 0.7 * smoothstep(-0.03, 0.03, w));
+  return mix(far, c, cover);
+}
 void main() {
   vec3 d = normalize(vRay);
   float t = uEye.z / max(-d.z, 2e-4);
   vec2 q = uEye.xy + d.xy * t;
+  vec2 gx = clamp(dFdx(q), -4000.0, 4000.0), gy = clamp(dFdy(q), -4000.0, 4000.0);
+  if (uPanoAt.x > 0.5) {
+    o = vec4(photoBack(d, q, t, gx, gy), 4000.0);
+    return;
+  }
   vec4 g = texture(uGrain, q / ${GRAIN_TILE.toFixed(1)});
   vec4 g2 = texture(uGrain, vec2(q.y, -q.x) / ${(GRAIN_TILE * 1.73).toFixed(1)} + 0.31);
   float blur = uBack.x > 0.5 ? 0.0 : uBack.y;
@@ -224,23 +299,8 @@ void main() {
   // Streifend verdecken sich die Steine gegenseitig, der Film spiegelt dort weniger als glattes Wasser
   float f = (0.03 + 0.97 * pow(1.0 - nv, 5.0)) * mix(1.0, smoothstep(0.0, 0.2, nv) * 0.85 + 0.15, uGround.x);
   vec3 r;
-  if (uBack.w > 0.5) {
-    vec4 m = uMirrorMat * vec4(q, 0.0, 1.0);
-    vec2 uv = m.xy / m.w * 0.5 + 0.5 + tilt.xy * 0.012;
-    float h = max(textureLod(uMirror, uv, 4.5).a, 4.0);
-    float far = h / nv;
-    float wide = uGround.z * far / (t + far) * uMirrorPx * 0.8;
-    float side = max(wide * clamp(1.6 * nv, 0.2, 1.0), 1.0);
-    vec2 px = 1.0 / vec2(textureSize(uMirror, 0));
-    r = vec3(0.0);
-    float sum = 0.0;
-    for (int i = -4; i <= 4; i++) {
-      float k = float(i) / 4.0, w = exp(-2.2 * k * k);
-      r += textureLod(uMirror, uv + vec2(0.0, k * wide * px.y), log2(max(side, wide * 0.24))).rgb * w;
-      sum += w;
-    }
-    r /= sum;
-  } else {
+  if (uBack.w > 0.5) r = mirrored(q, tilt.xy, t, nv);
+  else {
     vec3 R = reflect(d, vec3(0.0, 0.0, 1.0));
     r = room(vec3(q, 0.0), R, uGround.z) * shade;
   }
@@ -288,7 +348,9 @@ void main() {
   float open = clamp(vE.a / max(vD.a, 1e-4), 0.0, 1.0);
   float ca = sqrt(1.0 - open);
   float so = mix(smoothstep(ca - 0.2, ca + 0.2, dot(R, normalize(vG + N * 1e-3))), 1.0, smoothstep(0.62, 0.94, open));
-  vec3 r = surround(vWorld, R, 0.015) * f * uGloss * mix(0.08, 1.0, so);
+  // Glas spiegelt scharf; die Unschärfe folgt nur daraus, wie viel Umgebung in einen Bildpunkt fällt
+  float wide = uPanoAt.x > 0.5 ? 0.35 * length(fwidth(R)) : 0.015;
+  vec3 r = surround(vWorld, R, wide) * f * uGloss * mix(0.08, 1.0, so);
   // Schräg gesehen ist der Weg durch die Tönung länger
   float a = 1.0 - pow(1.0 - uGlass.a, 1.0 / max(nv, 0.35));
   a = max(a, f * uGloss * 0.9);

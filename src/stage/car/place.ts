@@ -3,6 +3,7 @@
 // und der sichtbare Hintergrund – darum passen Glanz, Schatten und Bild zusammen.
 import * as THREE from "three";
 import type { EnvFn, Rgb } from "../env";
+import { bindScenery, sceneryUniforms, type Scenery } from "./scenery";
 
 export type PlaceId = "draussen" | "studio";
 
@@ -11,6 +12,8 @@ export interface Place {
   label: string;
   /** Strahldichte aus einer Richtung über dem Horizont, gesehen von der Fahrzeugmitte. */
   env: EnvFn;
+  /** Strahldichte unter dem Horizont; fehlt sie, gilt Boden mit Rand. */
+  below?: EnvFn;
   /** Deckung dunkler Dinge vor dem Himmel (kahle Bäume), je Bildpunkt der oberen Kartenhälfte. */
   before?: () => Float32Array;
   /**
@@ -20,6 +23,8 @@ export interface Place {
   ceiling: number;
   /** Rückstrahlgrad des Bodens. */
   albedo: Rgb;
+  /** Gemessene Strahldichte des freien Bodens; daraus folgt dann der Rückstrahlgrad. */
+  floor?: Rgb;
   /** Farbe am fernen Rand des Bodens. */
   rim: Rgb;
   /** So weit reicht der Platz um den Wagen, mm; dahinter beginnt der Rand. */
@@ -229,6 +234,7 @@ export interface PlaceData {
   /** Beleuchtung des freien Bodens. */
   open: Rgb;
   cells: Float32Array;
+  albedo: Rgb;
 }
 
 export function placeData(p: Place): PlaceData {
@@ -262,11 +268,15 @@ export function placeData(p: Place): PlaceData {
       }
     }
   }
-  const floor = p.albedo.map((v, k) => (v * open[k]!) / Math.PI) as Rgb;
+  const albedo = p.floor ? (p.floor.map((v, k) => (v * Math.PI) / open[k]!) as Rgb) : p.albedo;
+  const floor = albedo.map((v, k) => (v * open[k]!) / Math.PI) as Rgb;
   for (let j = 0; j < H / 2; j++) {
-    const down = -Math.sin(((j + 0.5) / H - 0.5) * Math.PI);
-    const c = mix(p.rim, floor, sst(0.03, 0.16, down));
-    for (let i = 0; i < W; i++) put(i, j, c);
+    const th = ((j + 0.5) / H - 0.5) * Math.PI;
+    const c = mix(p.rim, floor, sst(0.03, 0.16, -Math.sin(th)));
+    for (let i = 0; i < W; i++) {
+      const a = ((i + 0.5) / W - 0.5) * 2 * Math.PI;
+      put(i, j, p.below ? p.below(Math.cos(th) * Math.cos(a), -Math.cos(th) * Math.sin(a), Math.sin(th)) : c);
+    }
   }
   const map = new THREE.DataTexture(px, W, H, THREE.RGBAFormat, THREE.HalfFloatType);
   map.mapping = THREE.EquirectangularReflectionMapping;
@@ -275,7 +285,7 @@ export function placeData(p: Place): PlaceData {
   map.magFilter = THREE.LinearFilter;
   map.generateMipmaps = true;
   map.needsUpdate = true;
-  return { map, open, cells };
+  return { map, open, cells, albedo };
 }
 
 export interface SkyLight {
@@ -333,12 +343,14 @@ export const placeUniforms = () => ({
   uSky: { value: null as THREE.Texture | null },
   uSkyAt: { value: new THREE.Vector4(0, -1500, 700, W / (2 * Math.PI)) },
   uFloorTint: { value: new THREE.Vector3() },
+  ...sceneryUniforms(),
 });
 export type PlaceUniforms = ReturnType<typeof placeUniforms>;
-export function bindPlace(u: PlaceUniforms, p: Place, d: PlaceData) {
+export function bindPlace(u: PlaceUniforms, p: Place, d: PlaceData, s: Scenery | null = null) {
   u.uSky.value = d.map;
   u.uSkyAt.value.x = p.ceiling;
-  u.uFloorTint.value.set(...p.albedo).divideScalar(Math.PI);
+  u.uFloorTint.value.set(...d.albedo).divideScalar(Math.PI);
+  bindScenery(u, s);
 }
 
 /** Kachel in mm und ihre Kantenlänge in Bildpunkten. */

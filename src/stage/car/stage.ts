@@ -10,7 +10,8 @@ import type { Axle, BodyModel } from "./body";
 import { BodyCut, cutPlane, disposeCaps, FILL, NO_CUT, radial, wheelCaps, type CutSpec, type LineUniforms, type Side } from "./cut";
 import { bindStore, LAYER, LightRig, LightStore, storeUniforms } from "./light";
 import type { Detail } from "./orbit";
-import { asphaltMap, bindPlace, placeData, PLACES, placeUniforms, type PlaceId } from "./place";
+import { asphaltMap, bindPlace, placeData, PLACES, placeUniforms, type Place, type PlaceId } from "./place";
+import type { Scenery } from "./scenery";
 import { BACK_FRAG, BACK_VERT, CAR_FRAG, GLASS_FRAG, OUT_FRAG, OUT_VERT } from "./shaders";
 
 export type { CutSpec, Side } from "./cut";
@@ -76,7 +77,7 @@ const SURFACE: Record<string, { paint: Paint; kind?: number }> = {
 const LAMP = { along: new THREE.Vector4(2065.2, 70, 94, 0), rows: new THREE.Vector4(638, 66, 0, 0) };
 /** Durchsichtige Teile: Tönung (linear), Deckung bei senkrechtem Blick, Glanz. */
 const GLASS: Record<string, [number, number, number, number, number]> = {
-  glas: [0.004, 0.005, 0.0048, 0.62, 1],
+  glas: [0.004, 0.005, 0.0048, 0.32, 1],
   linse: [0.02, 0.021, 0.022, 0.25, 1],
   klar: [0.02, 0.0205, 0.021, 0.06, 1],
 };
@@ -122,6 +123,8 @@ export interface CarStageOptions {
   /** Größe des Spiegelbilds im Boden, Bruchteil des Bildes; 0 = ohne. */
   mirror?: number;
   place?: PlaceId;
+  /** Echte Umgebung aus Fotos für „Draußen“. */
+  scenery?: Scenery | null;
 }
 
 /** Radteile für die Bühne ausdünnen; das Innere des Reifens sieht hier niemand. */
@@ -153,6 +156,7 @@ export class CarStage {
   private mirror: THREE.WebGLRenderTarget | null = null;
   private readonly mirrorCam = new THREE.PerspectiveCamera();
   site: PlaceId;
+  private spot: Place = PLACES.draussen;
   private shown: LightStore | null = null;
   private work: LightStore | null = null;
   private wheels: WheelSet | null = null;
@@ -194,7 +198,7 @@ export class CarStage {
     readonly model: BodyModel,
     o: CarStageOptions = {},
   ) {
-    this.o = { steps: 40, shadow: 1024, floor: 896, samples: 4, detail: 0.55, showAfter: 8, still: 16, mirror: 0.36, place: "draussen", ...o };
+    this.o = { steps: 40, shadow: 1024, floor: 896, samples: 4, detail: 0.55, showAfter: 8, still: 16, mirror: 0.36, place: "draussen", scenery: null, ...o };
     this.site = this.o.place;
     this.shared = { ...lightUniforms(), ...this.store, ...this.at };
     this.kit = { uniforms: this.shared, fragment: CAR_FRAG, defines: { BAKED: 1 }, slim: SLIM };
@@ -257,21 +261,22 @@ export class CarStage {
 
   /** Umgebung aufbauen: scharfe Karte, geglättete Karte für raue Flächen, Zellen für die Lichtproben. */
   private enter(id: PlaceId): Float32Array {
-    const p = PLACES[id];
+    const real = id === "draussen" ? this.o.scenery : null;
+    const p = (this.spot = real?.place ?? PLACES[id]);
     const d = placeData(p);
     const pm = new THREE.PMREMGenerator(this.gl);
     this.env?.dispose();
     this.env = pm.fromEquirectangular(d.map);
     pm.dispose();
     this.at.uSky.value?.dispose();
-    bindPlace(this.at, p, d);
+    bindPlace(this.at, p, d, real);
     this.shared.uEnv.value = this.env.texture;
     this.shared.uEnvLod.value = Math.log2(this.env.width) - 3;
     return d.cells;
   }
   /** Boden und Hintergrund passend zum Ort. */
   private dress() {
-    const p = PLACES[this.site];
+    const p = this.spot;
     const u = this.back.material.uniforms;
     u.uBackLow!.value.set(...(p.backdrop?.[0] ?? [0, 0, 0]));
     u.uBackHigh!.value.set(...(p.backdrop?.[1] ?? [0, 0, 0]));

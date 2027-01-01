@@ -273,7 +273,8 @@ class Wagen2(Wagen):
         po = Polygon(np.r_[oben, be[(be[:, 0] < oben[-1, 0]) & (be[:, 0] > oben[0, 0])]]).buffer(0)
         po = max(_r(po), key=lambda q: q.area)
         s.fpoly = po
-        # Glasflaeche so verschieben, dass sie ringsum buendig am Ausschnitt ansteht
+        # Glasflaeche: ringsum buendig am Ausschnitt, dazwischen nach aussen gewoelbt wie echtes Seitenglas.
+        # Die Dachmessung kennt nur den Rand; dazwischen waere ihre Flaeche leicht hohl und spiegelte zu hoch
         ix, iz = np.arange(-2800, -670, 10.0), np.arange(810, 1310, 10.0)
         gx, gz = np.meshgrid(ix, iz, indexing='ij')
         L = np.r_[oben, be]
@@ -282,19 +283,23 @@ class Wagen2(Wagen):
         o = np.r_[gaussian_filter1d(o, 2, mode='nearest'), np.zeros(len(be))]
         fest = o[cKDTree(L).query(np.stack([gx, gz], -1))[1]]
         innen = contains_xy(po.buffer(-6), gx, gz)
+        roh = -D.G(gx, gz)
+        rand = roh + fest
         v = fest.copy()
+        hoch, quer, rund = 1.0, 0.12, 10.0**2 / 2100  # Gewichte, Kruemmung je Zelle (Halbmesser 2,1 m)
         nr = np.full(innen.shape, -1)
         nr[innen] = np.arange(innen.sum())
         i, j = np.where(innen)
-        r, c, w, b = [nr[i, j]], [nr[i, j]], [np.full(len(i), 4.0)], np.zeros(len(i))
+        r, c, w, b = [nr[i, j]], [nr[i, j]], [np.full(len(i), 2 * (hoch + quer))], np.full(len(i), -hoch * rund)
         for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)):
             q = nr[i + di, j + dj]
             m = q >= 0
             r.append(nr[i, j][m])
             c.append(q[m])
-            w.append(np.full(m.sum(), -1.0))
-            b += np.where(m, 0, fest[i + di, j + dj])
-        v[innen] = spsolve(csr_matrix((np.concatenate(w), (np.concatenate(r), np.concatenate(c)))), b)
+            g = quer if di else hoch
+            w.append(np.full(m.sum(), -g))
+            b += np.where(m, 0, g * rand[i + di, j + dj])
+        v[innen] = spsolve(csr_matrix((np.concatenate(w), (np.concatenate(r), np.concatenate(c)))), b) - roh[innen]
         S_ = RectBivariateSpline(ix, iz, gaussian_filter(v, 1.2, mode='nearest'))
         s.fensterflaeche = lambda x, z: -D.G(x, z) + S_.ev(x, z)
         ff = lambda d: (lambda x, z: np.stack([x, s.fensterflaeche(x, z) + d, z], -1))
