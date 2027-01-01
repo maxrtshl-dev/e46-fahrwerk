@@ -42,9 +42,9 @@ export function scene(c: Rgb): Rgb {
     const g = 1 - 1 / (0.15 * (p - n) + 1);
     q = q.map((v) => (Math.max((v - n * g) / (1 - g), 0) * p) / n) as Rgb;
   }
-  const x = Math.min(q[0], q[1], q[2]);
-  const off = x < 0.04 ? Math.sqrt(Math.max(x, 0) / 6.25) - x : 0.04;
-  return [q[0] + off, q[1] + off, q[2] + off];
+  const x = Math.max(q[0], q[1], q[2], 1e-6);
+  const k = (x < 0.04 ? Math.sqrt(x / 6.25) : x + 0.04) / x;
+  return [q[0] * k, q[1] * k, q[2] * k];
 }
 const sst = (a: number, b: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
@@ -191,8 +191,8 @@ vec3 scene(vec3 c) {
     float p = ${(D * D).toFixed(4)} / (1.0 - n) + ${(S - D).toFixed(2)}, g = 1.0 - 1.0 / (0.15 * (p - n) + 1.0);
     c = max((c - n * g) / (1.0 - g), 0.0) * p / n;
   }
-  float x = min(c.r, min(c.g, c.b));
-  return c + (x < 0.04 ? sqrt(max(x, 0.0) / 6.25) - x : 0.04);
+  float x = max(max(c.r, max(c.g, c.b)), 1e-6);
+  return c * ((x < 0.04 ? sqrt(x / 6.25) : x + 0.04) / x);
 }
 vec3 photo(vec3 d, float blur) {
   float el = degrees(asin(clamp(d.z, -1.0, 1.0)));

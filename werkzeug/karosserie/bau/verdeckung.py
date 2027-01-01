@@ -12,6 +12,8 @@ import trimesh
 from trimesh.ray.ray_pyembree import RayMeshIntersector
 
 DURCHSICHTIG = {"glas", "klar", "linse"}
+# Blanke Schalen werfen sich das Licht gegenseitig zu: ihre Tiefe macht sie kaum dunkler
+BLANK = {"reflektor", "trichter", "fernschale", "blinkerglas"}
 REICHWEITE = 90.0
 STRAHLEN = 256
 
@@ -78,7 +80,7 @@ def main(pfad):
     o = 0
     for k in kopf:
         uv = np.zeros((k["n"], 2), "<f4")
-        uv[:, 0] = offen[o : o + k["n"]]
+        uv[:, 0] = offen[o : o + k["n"]] if k["stoff"] not in BLANK else 0.55 + 0.45 * offen[o : o + k["n"]]
         uv[:, 1] = licht[o : o + k["n"]]
         a = k["ab"] + k["n"] * 24
         daten[a : a + k["n"] * 8] = uv.tobytes()

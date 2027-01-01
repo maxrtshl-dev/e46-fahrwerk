@@ -5,7 +5,7 @@ import { outward, wheelMatrix } from "../photoCamera";
 import { VERT } from "../shaders";
 import { halton, lightUniforms } from "../shot";
 import type { StageState, StageWheel } from "../photoStage";
-import { buildWheel, disposeWheel, material, spinRim, turning, type PartKit } from "../wheelModel";
+import { buildWheel, disposeWheel, material, neutralCap, spinRim, turning, type PartKit } from "../wheelModel";
 import type { Axle, BodyModel } from "./body";
 import { BodyCut, cutPlane, disposeCaps, FILL, NO_CUT, radial, wheelCaps, type CutSpec, type LineUniforms, type Side } from "./cut";
 import { bindStore, LAYER, LightRig, LightStore, storeUniforms } from "./light";
@@ -51,8 +51,10 @@ export interface OrbitView {
 
 const LACK = paint([0.52, 0.528, 0.54], 0.82, 0.42, 1, 0.035, 0.02);
 const P = (r: number, g: number, b: number, metal: number, rough: number, coat = 0, flake = 0, cr = 0.05): Paint => paint([r, g, b], metal, rough, coat, flake, cr);
+/** Plaketten sind matter als die Nabenkappe, sonst spiegelt auf der Haube nur der Himmel. */
+const BADGE = P(0.02, 0.02, 0.022, 0, 0.5, 0.22, 0, 0.3);
 /** Oberflächen der Karosserieteile. */
-const SURFACE: Record<string, { paint: Paint; kind?: number }> = {
+const SURFACE: Record<string, { paint: Paint; kind?: number; tread?: THREE.Vector4; map?: THREE.Vector4 }> = {
   lack: { paint: LACK },
   schwarz: { paint: P(0.014, 0.014, 0.015, 0, 0.5) },
   schwarzglas: { paint: P(0.006, 0.006, 0.007, 0, 0.3, 1, 0, 0.02) },
@@ -60,8 +62,15 @@ const SURFACE: Record<string, { paint: Paint; kind?: number }> = {
   gitter: { paint: P(0.012, 0.012, 0.013, 0, 0.55) },
   chrom: { paint: P(0.78, 0.785, 0.79, 1, 0.09) },
   silber: { paint: P(0.42, 0.425, 0.43, 0.9, 0.34) },
-  gehaeuse: { paint: P(0.05, 0.052, 0.055, 0.3, 0.4) },
-  reflektor: { paint: P(0.82, 0.83, 0.84, 1, 0.16) },
+  // Scheinwerfer: Kunststoff zwischen den Lampen, Trichter zur Linse, Fernlichtschale in Streifen, geriffelter Blinker
+  gehaeuse: { paint: P(0.022, 0.0225, 0.024, 0, 0.35, 0.7, 0, 0.1) },
+  reflektor: { paint: P(0.7, 0.71, 0.72, 1, 0.14) },
+  trichter: { paint: P(0.5, 0.505, 0.51, 1, 0.24) },
+  fernschale: { paint: P(0.62, 0.63, 0.64, 1, 0.1), kind: 8, tread: new THREE.Vector4(19, -0.3, 31, -0.2) },
+  blinkerglas: { paint: P(0.6, 0.605, 0.61, 0.9, 0.2, 1, 0, 0.03), kind: 8, tread: new THREE.Vector4(11, 0.22, 4.6, 0.24), map: new THREE.Vector4(394, -725, 576, 22) },
+  // Plaketten auf Haube und Klappe: Bild aus dem eigenen Foto, sonst ohne Zeichen
+  plakette_v: { paint: BADGE, kind: 9 },
+  plakette_h: { paint: BADGE, kind: 9 },
   spiegelglas: { paint: P(0.72, 0.75, 0.77, 1, 0.03) },
   weiss: { paint: P(0.62, 0.62, 0.6, 0, 0.45, 0.3) },
   rueckrot: { paint: P(0.4, 0.006, 0.011, 0.82, 0.3, 1, 0, 0.02), kind: 7 },
@@ -79,7 +88,7 @@ const LAMP = { along: new THREE.Vector4(2065.2, 70, 94, 0), rows: new THREE.Vect
 const GLASS: Record<string, [number, number, number, number, number]> = {
   glas: [0.004, 0.005, 0.0048, 0.32, 1],
   linse: [0.02, 0.021, 0.022, 0.25, 1],
-  klar: [0.02, 0.0205, 0.021, 0.06, 1],
+  klar: [0.02, 0.0205, 0.021, 0.05, 0.8],
 };
 
 /** Ton der Flächen, auf die man durch den Schnitt von innen schaut. */
@@ -164,6 +173,7 @@ export class CarStage {
   private state: CarStageState | null = null;
   private relight = false;
   private cap: THREE.Texture | null = null;
+  private badges: THREE.RawShaderMaterial[] = [];
   private hdr: THREE.WebGLRenderTarget;
   private acc: THREE.WebGLRenderTarget;
   private stillN = 0;
@@ -330,7 +340,11 @@ export class CarStage {
           uKind: s.kind ?? 0,
           uCutTone: new THREE.Vector4(...INSIDE.body, FILLED.has(g.stoff) ? 1 : 0),
           ...(s.kind === 7 && { uTread: LAMP.along, uPhotoMap: LAMP.rows }),
+          ...(s.tread && { uTread: s.tread }),
+          ...(s.map && { uPhotoMap: s.map }),
+          ...(s.kind === 9 && { ...this.badgeFrame(g.ab, g.n), uPhoto: this.cap ?? neutralCap() }),
         });
+        if (s.kind === 9) this.badges.push(mat);
         mat.side = g.stoff === "gitter" ? THREE.DoubleSide : THREE.FrontSide;
         opaque = Math.max(opaque, g.ab + g.n);
       }
@@ -354,8 +368,25 @@ export class CarStage {
     this.body.add(pts);
   }
 
+  /** Mitte, Hochrichtung und Maßstab einer Plakette aus ihrem Netz. */
+  private badgeFrame(ab: number, n: number) {
+    const { position: p, normal: q, index } = this.model;
+    const [at, up] = [new THREE.Vector3(), new THREE.Vector3()];
+    let r = 0;
+    for (let i = ab; i < ab + n; i++) {
+      const v = index.getX(i);
+      at.add(new THREE.Vector3().fromBufferAttribute(p, v));
+      up.add(new THREE.Vector3().fromBufferAttribute(q, v));
+    }
+    at.divideScalar(n);
+    for (let i = ab; i < ab + n; i++) r = Math.max(r, new THREE.Vector3().fromBufferAttribute(p, index.getX(i)).distanceTo(at));
+    const l = Math.hypot(up.x, up.z) * Math.sign(up.x);
+    return { uTread: new THREE.Vector4(at.x, at.z, -up.z / l, up.x / l), uPhotoMap: new THREE.Vector4(1 / (2 * r), Math.sign(up.x), 1, 1) };
+  }
+
   setCap(t: THREE.Texture | null) {
     this.cap = t;
+    for (const m of this.badges) m.uniforms.uPhoto!.value = t ?? neutralCap();
     if (this.state) {
       const s = this.state;
       this.state = null;

@@ -83,7 +83,11 @@ FA = np.array([3, 4.2, 4.8, 4.9, 4.5, 3.9, 3.3, 2.7, 2.1])
 
 def dat():
     R = lade('linien9')
+    R.update(lade('linien13'))
     F = lade('front3d')
+    F['haubenfuge'] = lade('haubenfuge')['fuge']
+    L = lade('lampe3d')
+    F['lampe'] = np.r_[L['rand'][L['innen'] + 8 :], L['rand'][:1]]
     n = lambda L, m, a=0, b=1: L[np.linspace(a * (len(L) - 1), b * (len(L) - 1), m).round().astype(int)]
     return R, F, n
 
@@ -94,19 +98,21 @@ def res(v, R, F, n, teile=False):
     L = F['haube']
     L = np.r_[[HAUBENECK], L[L[:, 0] > -560]]
     r['haube'] = s.f(n(L, 20)) / 2.0
-    r['licht_o'] = s.f(n(F['licht_o'], 14, 0, 0.95)) / 3
     LA = F['licht_a']
     LA = np.array([(463, -723, 640), (436, -745, 624), (415, -762, 606), (402, -776, 580), (394, -785, 548)], float)
-    r['licht_a'] = s.f(LA) / 3
+    r['licht_a'] = s.f(LA) / 9
     g = F['fuge']
     g = g[g[:, 0] > 400]
-    r['fuge'] = (s.f(n(g, 8)) + 3) / 4
-    c = F['fuge_c']
-    r['fuge_c'] = (s.f(n(c, 8)) + 2) / 4
-    for k, sp in (('niere_r', 1), ('niere_l', -1)):
-        X = s.auf('front', n(R[(k, 'front')], 22), sp)
-        X = X * [1, sp, 1]
-        r[k] = abst(proj('dreiviertel', X), R[(k, 'dreiviertel')]) + s.fehlt / 3
+    r['fuge'] = (s.f(n(g, 8)) + 3) / 20
+    r['haubenfuge'] = s.f(n(F['haubenfuge'], 14)) / 1.5
+    r['lampe'] = s.f(n(F['lampe'], 14) + [0.5, 0, 2.5]) / 2.5
+    # Nieren: Umriss aus dem Frontfoto auf die Flaeche, von dort ins Dreiviertelfoto; die linke gespiegelt
+    X = s.auf('front', R[('niere', 'front')])
+    for k, sp in (('niere', 1), ('niere_l', -1)):
+        q = proj('dreiviertel', X * [1, sp, 1])
+        # von der linken ist nur die linke und untere Kante nachgezogen
+        w = 1.0 if sp == 1 else np.where((q[:, 0] < 1221) | ((q[:, 1] > 1645) & (q[:, 0] < 1251)), 0.8, 0)
+        r[k] = abst(q, R[(k, 'dreiviertel')]) * w + s.fehlt / 3
     X = s.auf('front', n(R[('haube_h', 'front')], 14))
     fe = s.fehlt / 3
     r['hh_d'] = abst(proj('dreiviertel', X), R[('haube_h', 'dreiviertel')]) * np.where(X[:, 1] < 450, 1, 0) + fe

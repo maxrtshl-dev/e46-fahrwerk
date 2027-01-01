@@ -34,8 +34,11 @@ describe("archCheck", () => {
     });
 
     it(`${axle}: tiefer heißt weniger Luft und früherer Kontakt`, () => {
-      const [a, b] = [check(axle, { [height]: stock })!, check(axle, { [height]: stock - 30 })!];
+      // Mit Platten: Ohne sie taucht das Hinterrad neben der Kante ein und streift auch bei vollem Federweg nicht
+      const wide = wheel(axle, { spacer: 20 });
+      const [a, b] = [check(axle, { ...wide, [height]: stock })!, check(axle, { ...wide, [height]: stock - 30 })!];
       expect(b.gap.gap).toBeLessThan(a.gap.gap);
+      expect(free(a.contact.travel)).toBeLessThan(Infinity);
       expect(free(b.contact.travel)).toBeLessThan(free(a.contact.travel));
     });
 

@@ -375,10 +375,10 @@ uniform float uPart;   // genutzter Teil des Bildspeichers
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 vec3 tone(vec3 c) {
   // nach Khronos „PBR Neutral“: Farben bleiben, Spitzen werden gestaucht
-  float x = min(c.r, min(c.g, c.b));
-  float off = x < 0.08 ? x - 6.25 * x * x : 0.04;
-  c -= off;
-  float p = max(c.r, max(c.g, c.b));
+  // Der dunkle Fuß wirkt auf die Helligkeit, nicht auf jeden Kanal: sonst werden Schatten bunt
+  float x = max(max(c.r, max(c.g, c.b)), 1e-6);
+  float p = x < 0.08 ? 6.25 * x * x : x - 0.04;
+  c *= p / x;
   const float s = 0.76;
   if (p < s) return c;
   float d = 1.0 - s;

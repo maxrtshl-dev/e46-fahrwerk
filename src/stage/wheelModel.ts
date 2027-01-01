@@ -110,7 +110,7 @@ const CHROME = paint([0.7, 0.7, 0.71], 1, 0.22, 0, 0);
 
 /** Nabendeckel ohne Markenzeichen: lackierter Ring um eine satinierte Scheibe. */
 let plainCap: THREE.DataTexture | null = null;
-function neutralCap(): THREE.DataTexture {
+export function neutralCap(): THREE.DataTexture {
   if (plainCap) return plainCap;
   const n = 192;
   const px = new Uint8Array(n * n * 4);

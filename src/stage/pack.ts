@@ -107,6 +107,15 @@ export function loadPack(id: string): Promise<PhotoPack | null> {
 
 export const forgetPacks = () => cache.clear();
 
+/** Bild der Nabenkappe aus dem eigenen Fotopaket; null, wenn keines dabei ist. */
+export async function findCap(): Promise<string | null> {
+  for (const p of await listPhotos()) {
+    const url = (await loadPack(p.id))?.capUrl;
+    if (url) return url;
+  }
+  return null;
+}
+
 /** Umgebungsbilder aus dem Browser oder neben der App; null, wenn es keine gibt. */
 export async function findAround(): Promise<AroundFile | null> {
   const own = (await stored())?.around;

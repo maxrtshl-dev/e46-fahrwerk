@@ -82,7 +82,7 @@ uniform float uRough;
 uniform float uCoat;     // Klarlack 0…1
 uniform float uCoatRough;
 uniform float uFlake;
-uniform int uKind;       // 0 glatt, 1 Reifenflanke, 2 Lauffläche, 3 Deckel, 4 Bremsscheibe, 5 Fotofläche, 6 Felgenbett
+uniform int uKind;       // 0 glatt, 1 Reifenflanke, 2 Lauffläche, 3 Deckel, 4 Bremsscheibe, 5 Fotofläche, 6 Felgenbett, 7 Rückleuchte, 8 Streuoptik
 uniform sampler2D uSkin;
 uniform vec4 uSkinMap;   // Flanke: 1/Bogenlänge, Höhe in mm, Texel u, Texel v
 uniform vec4 uTread;     // Lauffläche: Teilung, halbe Breite, Tiefe, Drehsinn; Felgenbett: Schmutzfarbe, Menge
@@ -177,9 +177,12 @@ void main() {
     if (lane > 1.5) cut *= 0.75;
     cavity = 1.0 - 0.86 * max(cut, sipe * 0.55);
     rough = 0.82;
-  } else if (uKind == 3) {
-    // Alpha trägt den Metallanteil: 1 = Lack, 0 = blankes Metall
-    vec4 tex = texture(uPhoto, vUv * uPhotoMap.x + 0.5);
+  } else if (uKind == 3 || uKind == 9) {
+    // Alpha trägt den Metallanteil: 1 = Lack, 0 = blankes Metall.
+    // Plaketten der Karosserie (9) haben keine Bildkoordinaten: uTread = Mitte x, z und Richtung nach oben,
+    // uPhotoMap.y = 1 vorn, −1 hinten
+    vec2 at = uKind == 3 ? vUv : vec2(uPhotoMap.y * vObj.y, dot(vObj.xz - uTread.xy, uTread.zw));
+    vec4 tex = texture(uPhoto, at * uPhotoMap.x + 0.5);
     base = mix(uBase, tex.rgb, uPhotoMap.w);
     metal = mix(uMetal, 1.0 - tex.a, uPhotoMap.w);
     rough = mix(uRough, 0.36, metal);
@@ -217,6 +220,28 @@ void main() {
     N = normalize(N - T * (bowl.x * 0.9 + 0.17 * fine * sin(along.x * 1.6)) - vec3(0.0, 0.0, bowl.y * 0.9 + 0.08 * fine * sin(vObj.z * 1.05)));
     vec2 rim = smoothstep(vec2(0.5), vec2(0.465), abs(bowl));
     base *= mix(0.5, 1.0, rim.x * rim.y) * (1.0 - 0.6 * smoothstep(2.4, 1.0, abs(vObj.z - uPhotoMap.x - 2.0 * uPhotoMap.y)));
+  }
+  if (uKind == 8) {
+    // Streuoptik im Scheinwerfer: Wülste (Ausschlag > 0) oder ebene Facetten (< 0) auf der Schale.
+    // Was feiner als das Bildraster wird, geht in Rauheit über.
+    vec2 q = vec2(0.878 * abs(vObj.y) - 0.479 * vObj.x, vObj.z);
+    vec3 T = normalize(vec3(-N.y, N.x, 0.0) + vec3(1e-5, 0.0, 0.0)) * (vObj.y < 0.0 ? 1.0 : -1.0);
+    vec2 fine = smoothstep(vec2(0.2), vec2(0.75), fwidth(q) / uTread.xz);
+    vec2 w = (fract(q / uTread.xz) - 0.5) * 2.0 * uTread.yw * (1.0 - fine);
+    if (uPhotoMap.w > 0.0) {
+      // Blinker: große schräge Hohlspiegel, jeder mit einem hellen Streifen Himmel, an der Stoßkante ein Glanzstrich
+      float e = fract((q.x - 0.42 * (q.y - 540.0) - 361.0) / 83.5);
+      w.y += 1.15 * (e - 0.46) * (1.0 - smoothstep(0.9, 1.0, e)) + 0.5 * smoothstep(0.045, 0.015, e);
+      w.x += 0.5 * (e - 0.5);
+    }
+    N = normalize(N - T * w.x + vec3(0.0, 0.0, w.y));
+    rough = mix(rough, min(rough + 0.3, 0.75), max(fine.x * step(0.05, abs(uTread.y)), fine.y * step(0.05, abs(uTread.w))));
+    if (uPhotoMap.w > 0.0) {
+      // Die orange Birne spiegelt sich in der Schale: Abstand des Blickstrahls von ihrem scheinbaren Ort
+      float m = vObj.y < 0.0 ? 1.0 : -1.0;
+      float d = length(cross(uPhotoMap.xyz - vec3(vObj.x, vObj.y * m, vObj.z), vec3(V.x, V.y * m, V.z)));
+      base *= mix(vec3(1.0), vec3(0.95, 0.42, 0.12), 0.7 * smoothstep(uPhotoMap.w, uPhotoMap.w * 0.5, d));
+    }
   }
   if (uFlake > 0.0) {
 #ifdef NEAR

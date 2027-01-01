@@ -1,6 +1,6 @@
 # Rahmen, Dach, Scheiben, Seitenfenster, Haube
 from wagen1 import *
-from scipy.interpolate import RectBivariateSpline
+from scipy.interpolate import RectBivariateSpline, splev, splprep
 from scipy.ndimage import gaussian_filter
 from scipy.sparse import csr_matrix
 from scipy.sparse.linalg import spsolve
@@ -42,6 +42,17 @@ def lotpunkt(f, gr, P, p):
         d = aa * bb - ab**2
         q = np.clip(q + 0.7 * np.c_[(bb * ea - ab * eb) / d, (aa * eb - ab * ea) / d], [0, -0.3], [1, 1])
     return q
+
+
+def ringlinie(P, n=220, glatt=0.0):
+    """geschlossene glatte Kurve durch die Punkte, gleichmaessig nach Laenge geteilt"""
+    P = np.asarray(P, float)
+    P = np.r_[P, P[:1]]
+    f, _ = splprep(P.T, s=glatt * len(P), per=True)
+    Q = np.array(splev(np.linspace(0, 1, 4001), f)).T
+    w = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Q, axis=0), axis=1))]
+    t = np.linspace(0, w[-1], n + 1)[:-1]
+    return np.stack([np.interp(t, w, Q[:, i]) for i in range(2)], 1)
 
 
 class Wagen2(Wagen):
@@ -357,6 +368,25 @@ class Wagen2(Wagen):
         K.dazu(*W)
         K.dazu(W[0], W[1], W[2][:, ::-1])
 
+    def rund(s, stoff, name, V, M, F):
+        """Teil rechts und links ablegen, Umlaufsinn nach den Normalen"""
+        T = s.teil(stoff, name)
+        fn = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])
+        F = np.where(((fn * M[F].mean(1)).sum(1) < 0)[:, None], F[:, ::-1], F)
+        T.dazu(V, M, F)
+        T.dazu(*spiegel(V, M, F))
+
+    def nierenrand(s, N, name='niere', glatt=0.5):
+        """Umriss in Haubenkoordinaten (Winkel * hk, y)"""
+        L = lad('linien13')[(name, 'front')]
+        if name == 'plakette':
+            a = np.degrees(np.arctan2(*N.auf('front', L[None, :2])[0][[2, 0]] - [0, NM.XA])) * 17.0
+            w = np.linspace(0, 2 * np.pi, 73)[:-1]
+            f = s.N.P(a / 17.0 + np.array([0, 1.0]), np.zeros(2))
+            return np.c_[a + 39.0 * np.sin(w) * 17.0 / np.linalg.norm(f[1] - f[0]), 39.0 * np.cos(w)]
+        X = N.auf('front', ringlinie(L, 120))
+        return ringlinie(np.c_[np.degrees(np.arctan2(X[:, 2], X[:, 0] - NM.XA)) * 17.0, X[:, 1]], 240, glatt)
+
     def haube(s):
         N = s.N
         F3 = lad('front3d')
@@ -367,7 +397,9 @@ class Wagen2(Wagen):
 
         s.py = py
         H = F3['haube']
-        H = np.r_[[HAUBENECK], H[H[:, 0] > -560]]
+        LR = lad('lampe3d')
+        eck = LR['rand'][LR['haube']]
+        H = np.r_[[HAUBENECK], H[(H[:, 0] > -560) & (H[:, 0] < eck[0] - 6)], [eck]]
         H = glattlinie(H, 120, 3)
         # Die Haubenflaeche trifft die gemessene Seitenfuge bis auf die hintere Ecke: Rest am Rand ausgleichen
         a = ph(H)
@@ -382,9 +414,9 @@ class Wagen2(Wagen):
             d = np.interp(w, a[m][i], e[i], left=0) * np.clip(1 - (np.interp(w, a[m][i], ya) - np.abs(y)) / 170, 0, 1.1) ** 2
             return X + (d / rad(X))[..., None] * (X - [NM.XA, 0, 0]) * [1, 0, 1]
 
-        lo = F3['licht_o']
-        lo = lo[2:-14]
-        fc = F3['fuge_c']
+        # Oberkante des Scheinwerfers, von der Haubenecke zur Niere
+        lo = np.r_[LR['rand'][LR['innen'] :], LR['rand'][:1]][::-1]
+        fc = lad('haubenfuge')['fuge']
         hh = N.auf('front', n_(lad('linien9')[('haube_h', 'front')], 40))
         hh = hh[np.argsort(hh[:, 1])]
         hh = hh[hh[:, 1] <= 0]
@@ -401,6 +433,7 @@ class Wagen2(Wagen):
         c4 = py(hh)
         s.c = (c1, c2, c3, c4)
         ecke = c3[0]
+        s.haubenecke = f(ecke[:1], ecke[1:])[0]
         r = np.r_[c1, c2[(c2[:, 1] > c1[-1, 1] + 3)], [ecke], c3[1:], [(c3[-1, 0], 0)], [(c4[-1, 0], 0)], c4[::-1]]
         s.hring = r
         po = Polygon(r).buffer(0)
@@ -408,7 +441,7 @@ class Wagen2(Wagen):
         # in fast laengentreue Koordinaten: Winkel*17 -> mm
         k = 17.0
         q = lambda p, sg=1: Polygon(np.array(p.exterior.coords) * [k, sg]).buffer(0)
-        ganz = unary_union([q(po), q(po, -1)]).buffer(0.6).buffer(-0.6).buffer(-1.7)
+        ganz = unary_union([q(po), q(po, -1)]).buffer(0.6).buffer(-0.6).buffer(-1.1)
         s.hpoly = ganz
         s.hk = k
         g = lambda a, y: f(a / k, y)
@@ -416,14 +449,10 @@ class Wagen2(Wagen):
         yf = [(m, 40, 9) for m in (-540, -470, -400, -350, 350, 400, 470, 540)]
         Y = schritte(-762, 762, 24, yf)
         # Nieren ausschneiden
-        R9 = lad('linien9')
-        nr = N.auf('front', n_(R9[('niere_r', 'front')], 60))
-        nl = N.auf('front', n_(R9[('niere_l', 'front')], 60), -1)
-        s.nr = nr
-        nn = np.array(nr)
-        po_n = Polygon(py(nn) * [k, 1]).buffer(0).buffer(1.5)
-        s.niere = po_n
-        loch = unary_union([po_n, Polygon(np.array(po_n.exterior.coords) * [1, -1]).buffer(0)])
+        po_n = Polygon(s.nierenrand(N)).buffer(0).buffer(0.8)
+        # Unter der Plakette ein Loch: sonst zieht sich ihr Schatten als Zacken in die Haube
+        q0 = s.nierenrand(N, 'plakette')
+        loch = unary_union([po_n, Polygon(np.array(po_n.exterior.coords) * [1, -1]).buffer(0), Polygon(q0)])
         T = s.teil('lack', 'haube')
         blech(T, g, A, Y, ganz.difference(loch), saum=True, r=RUND, tief=13, spieg=False, ha=3.0, hb=3.0, um=True)
         s.fh = g

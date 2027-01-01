@@ -1,5 +1,6 @@
 # Netzwerkzeug: Flaechen P(a,b) auf Gittern mit Raendern/Loechern vernetzen, Kanten umboerdeln, Rohre, Koerper.
 import numpy as np, triangle as tr
+from scipy.spatial import cKDTree
 from shapely.geometry import Polygon, MultiPolygon, LineString, Point
 from shapely.ops import unary_union
 from shapely import prepared, contains_xy, distance, points as shp_points
@@ -69,7 +70,38 @@ def dicht(L, h, fest=False):
     return np.concatenate(o)
 
 
-def netz(f, A, B, gebiet=None, rand=0.75, abst=0.42, um=False, nf=None, ha=1.0, hb=1.0, uv=None):
+def saumpunkte(f, her, n, gi, R, weiten):
+    """Zusaetzliche Punkte in festem Abstand (mm) von allen Raendern.
+    An einer Fuge springt das Licht; ohne diese Punkte zieht sich ihr Schatten bis zum naechsten Gitterpunkt ins Blech"""
+    ort = lambda q: f(*her(q).T)
+    gr = np.array(n) - 1.0
+    o = []
+    for r in R:
+        t = np.roll(r, -1, 0) - np.roll(r, 1, 0)
+        d = []
+        for e in ([0.04, 0.0], [0.0, 0.04]):
+            a, b = np.clip(r - e, 0, gr), np.clip(r + e, 0, gr)
+            d.append((ort(b) - ort(a)) / (b - a).sum(1)[:, None])
+        pa, pb = d
+        t3 = pa * t[:, :1] + pb * t[:, 1:]
+        q = np.cross(np.cross(pa, pb), t3)
+        q /= np.maximum(np.linalg.norm(q, axis=1, keepdims=True), 1e-9)
+        aa, bb, ab = (pa * pa).sum(1), (pb * pb).sum(1), (pa * pb).sum(1)
+        det = np.maximum(aa * bb - ab * ab, 1e-9)
+        qa, qb = (q * pa).sum(1), (q * pb).sum(1)
+        s = np.stack([(bb * qa - ab * qb) / det, (aa * qb - ab * qa) / det], 1)
+        innen = [contains_xy(gi, *(r + v * s * weiten[0]).T) for v in (1, -1)]
+        s = s if innen[0].sum() >= innen[1].sum() else -s
+        for w in weiten:
+            p = r + s * w
+            k = contains_xy(gi, *p.T)
+            # in Ecken und an engen Stellen kein Gedraenge
+            k &= distance(gi.boundary, shp_points(p)) > 0.75 * np.linalg.norm(s * w, axis=1)
+            o.append(p[k])
+    return np.concatenate(o)
+
+
+def netz(f, A, B, gebiet=None, rand=0.75, abst=0.42, um=False, nf=None, ha=1.0, hb=1.0, uv=None, ringe=None):
     """f(a,b)->Punkte; A,B Gitterlinien; gebiet shapely in (a,b). Rueckgabe Liste (P,N,F,Rand[(idx)])"""
     A = np.asarray(A, float)
     B = np.asarray(B, float)
@@ -99,6 +131,14 @@ def netz(f, A, B, gebiet=None, rand=0.75, abst=0.42, um=False, nf=None, ha=1.0, 
         inn = np.stack([gx[m], gy[m]], 1).astype(float)
         d = distance(gi.boundary, shp_points(inn))
         inn = inn[d > abst]
+        if ringe:
+            sp = saumpunkte(f, her, (len(A), len(B)), gi, R, ringe)
+            if len(sp):
+                # Gitterpunkte, die einem Saumpunkt zu nahe kommen, und doppelte Saumpunkte entfallen
+                sp = sp[np.unique(np.round(sp / 0.12), axis=0, return_index=True)[1]]
+                if len(inn):
+                    inn = inn[cKDTree(sp).query(inn)[0] > 0.3]
+                inn = np.r_[inn, sp]
         V = []
         S = []
         n = 0
@@ -216,6 +256,8 @@ def ringrichtung(P, N, F, ring):
 
 def blech(teil, f, A, B, gebiet=None, saum=None, r=1.6, tief=11.0, spieg=True, uv=None, flansch=None, ohne=None, rechts=True, **k):
     """Flaeche + umgelegte Kante in ein Teil, rechts und gespiegelt links"""
+    if saum and teil.stoff == 'lack':
+        k.setdefault('ringe', (2.5, 8.0))
     for P, N, F, ri, q in netz(f, A, B, gebiet, **k):
         if rechts:
             teil.dazu(P, N, F, q)

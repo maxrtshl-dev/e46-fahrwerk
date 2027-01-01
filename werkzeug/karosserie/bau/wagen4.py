@@ -194,8 +194,13 @@ class Wagen4(Wagen3):
         rand = Polygon([(0, 0), (617, 0), (617, PF.V[-1]), (0, PF.V[-1])])
         fv = (840 - 640) / abs(float(PF.vz([300.0], 640, vr[7][1])[0] - PF.vz([300.0], 840, vr[7][1])[0]))
         s.puf = lambda p, d, k=fv: _sk(_sk(p, 1, k).buffer(d), 1, 1 / k)
+        # Unter der Plakette ein Loch, damit ihr Schatten nicht ins Blech zackt
+        v0 = PF.vz([0.0], 880, vr[7][1])[0]
+        mm = [np.linalg.norm(np.diff(PF.f(np.array(u), np.array(v)), axis=0)) for u, v in (([-5.0, 5.0], [v0, v0]), ([0.0, 0.0], [v0 - 0.5, v0 + 0.5]))]
+        w = np.linspace(0, 2 * np.pi, 73)[:-1]
+        plak = Polygon(np.c_[39 * np.cos(w) / (mm[0] / 10), v0 + 39 * np.sin(w) / mm[1]])
         geb = rand.difference(M).difference(s.puf(IL, 1.6))
-        blech(s.teil('lack', 'klappe'), PF.f, PF.gu(), PF.V, PF.ganz(geb), saum=True, r=RUND, tief=12, nf=PF.n, spieg=False)
+        blech(s.teil('lack', 'klappe'), PF.f, PF.gu(), PF.V, PF.ganz(geb).difference(plak), saum=True, r=RUND, tief=12, nf=PF.n, spieg=False)
         # Schildmulde: Seiten und Grund
         c = dichter(np.array(M.exterior.coords), PF.U, PF.V)[:-1]
         c = np.array([q for q in c if q[0] > 0.5])
@@ -235,8 +240,7 @@ class Wagen4(Wagen3):
         a = np.array([0.0, PF.vz([0.0], 880, vr[7][1])[0]])
         P0 = PF.f(*a)
         N0 = PF.n(*a)
-        V, N, F = drehkoerper([(41, -3), (41, 1.5), (39.5, 2.8), (37, 3), (36, 2.2), (0.1, 3)], 48, N0, P0)
-        s.teil('chrom', 'plakette').dazu(V, N, F)
+        marke(s, 'plakette_h', P0, N0, 41.0)
 
     def leuchten(s):
         """Rueckleuchten: aussen auf der Seitenflaeche, innen auf der Klappe; oben klar, unten rot"""
@@ -361,6 +365,7 @@ if __name__ == '__main__':
         'haube',
         'schuerze',
         'nieren',
+        'plakette',
         'scheinwerfer',
         'heckschuerze',
         'klappe',

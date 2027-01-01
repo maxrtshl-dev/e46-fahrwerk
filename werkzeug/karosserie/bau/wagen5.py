@@ -579,6 +579,7 @@ if __name__ == '__main__':
         'fenster',
         'schuerze',
         'nieren',
+        'plakette',
         'scheinwerfer',
         'heckschuerze',
         'klappe',

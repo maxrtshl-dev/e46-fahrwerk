@@ -83,39 +83,16 @@ class Felder:
         )
         s.tv = glattlinie(uz(V), 80, 2)
         s.th = glattlinie(uz(H), 80, 2)
-        s.haube = uz(np.r_[[HAUBENECK], F['haube'][F['haube'][:, 0] > -560]])
+        # Haubenfuge bis zur Ecke, an der Haube, Kotfluegel und Scheinwerfer zusammenstossen
+        LR = lad('lampe3d')
+        eck = LR['rand'][LR['haube']]
+        h = F['haube']
+        s.haube = uz(np.r_[[HAUBENECK], h[(h[:, 0] > -560) & (h[:, 0] < eck[0] - 6)], [eck]])
         s.haube = glattlinie(s.haube, 120, 3)
-        # Scheinwerfer aussen: vom Haubenende um die Ecke nach unten
-        s.licht = uz(
-            np.array(
-                [
-                    (480, -680, 641),
-                    (463, -723, 640),
-                    (436, -745, 624),
-                    (415, -762, 606),
-                    (402, -776, 580),
-                    (394, -785, 556),
-                    (392, -790, 540),
-                    (397, -790, 528),
-                    (410, -782, 518),
-                    (424, -772, 512),
-                ],
-                float,
-            )
-        )
-        fg = F['fuge']
-        fg = fg[fg[:, 0] < 425]
-        s.fug = glattlinie(
-            np.r_[
-                uz(fg[-1:]),
-                np.c_[
-                    np.linspace(uz(fg[-1:])[0, 0], ux(296), 20)[1:],
-                    np.interp(np.linspace(uz(fg[-1:])[0, 0], ux(296), 20)[1:], [850, 960, 1010, 1060, 1130], [479.5, 480, 476, 467, 452]),
-                ],
-            ],
-            60,
-            2,
-        )
+        # Scheinwerfer aussen: von der Haubenecke um die Seite nach unten
+        s.licht = uz(LR['rand'][LR['haube'] : LR['unten'] + 1])
+        # Unterkante zum Stossfaenger (Mitte der Fuge); die Fuge klafft zum Radlauf hin etwas weiter
+        s.fug = glattlinie(np.c_[[s.licht[-1, 0] - 2, 960, 1010, 1060, ux(296)], [483.0, 483.3, 483.4, 483.4, 483.4]], 60, 2)
         s.zo = se.zo
         s.zu = se.zu
 

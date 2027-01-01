@@ -62,7 +62,10 @@ class Seite:
         s.L = Netz(
             np.r_[
                 720,
+                770,
                 820,
+                870,
+                920,
                 ux([400, 300, 80, -150, -400, -650, -950, -1300, -1650, -1950, -2250, -2500, -2725, -2950, -3150, -3300]),
                 4830,
                 4930,
@@ -76,7 +79,10 @@ class Seite:
         s.U = Netz(
             np.r_[
                 720,
+                770,
                 820,
+                870,
+                920,
                 ux([400, 300, 80, -150, -400, -650, -950, -1300, -1650, -1950, -2250, -2500, -2725, -2950, -3150, -3300]),
                 4830,
                 4930,
@@ -220,9 +226,9 @@ class Bogen:
         r = np.hypot(P[:, 2] - cz, P[:, 0] - cx)
         i = np.argsort(a)
         s.a0, s.a1 = a.min(), a.max()
-        s.r = glatt1d(a[i], r[i], 7, lam=60, rand=(s.a0, s.a1))
+        s.r = glatt1d(a[i], r[i], 12, lam=10, rand=(s.a0, s.a1))
         u, h = uh(P)
-        s.h = glatt1d(a[i], h[i], 5, lam=600, rand=(s.a0, s.a1))
+        s.h = glatt1d(a[i], h[i], 10, lam=30, rand=(s.a0, s.a1))
 
     def pol(s, x, z):
         a = np.degrees(np.arctan2(z - s.cz, x - s.cx))
@@ -237,7 +243,7 @@ def baue(verb=True, runden=5):
     F = lad('front3d')
     bv = Bogen('bogen_v', 0, 304)
     bh = Bogen('bogen_h', -2725, 301)
-    cr = None
+    S_.bv, S_.bh = bv, bh
     for rd in range(runden):
         S_.setz_linien(hs)
         pts = []  # (u,z,h,w,teil)
@@ -257,15 +263,14 @@ def baue(verb=True, runden=5):
         H = F['haube']
         H = np.r_[[HAUBENECK], H[H[:, 0] > -560]]
         add(n(H, 24), 2.0)
-        add(
-            np.array(
-                [(463, -723, 640), (436, -745, 624), (415, -762, 606), (402, -776, 580), (394, -785, 556), (392, -790, 540), (400, -789, 526)], float
-            ),
-            2.5,
-        )
+        # Ausschnitt des Scheinwerfers: das Blech steht 2 mm vor der Mitte der Dichtung
+        LR = lad('lampe3d')
+        X = LR['rand'][LR['haube'] : LR['unten'] + 1].copy()
+        X[:, :2] += 2 * Nn(uh(X)[0])
+        add(n(X, 22), 1.5)
         fg = F['fuge']
-        m = (fg[:, 0] < 425) & (fg[:, 0] > 372)
-        add(n(fg[m], 6), 3.0)
+        m = (fg[:, 0] < 425) & (fg[:, 0] > 345)
+        add(n(fg[m], 7), 2.0)
         add(np.array([(330, -828, 476), (302, -842, 470)], float), 5.0)
         for k in ('blink_lo', 'blink_lu', 'blink_ro', 'blink_ru', 'tuerv_leiste', 'tuerv_leiste2', 'tuerh_leiste', 'tuerh_leiste2'):
             add(P3[k] + np.array([0, 4.0 if 'leiste' in k else 0, 0]), 4.0)
@@ -344,7 +349,6 @@ def baue(verb=True, runden=5):
         if verb:
             print('Runde', rd, 'Punkte', len(Q), 'rms', np.sqrt((r**2).mean()).round(2), 'max', np.abs(r).max().round(1))
     S_.setz_ecke()
-    S_.bv, S_.bh = bv, bh
     S_.Q = np.c_[np.r_[QL, QU], r]
     return S_
 
