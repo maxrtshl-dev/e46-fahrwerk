@@ -101,8 +101,9 @@ def saumpunkte(f, her, n, gi, R, weiten):
     return np.concatenate(o)
 
 
-def netz(f, A, B, gebiet=None, rand=0.75, abst=0.42, um=False, nf=None, ha=1.0, hb=1.0, uv=None, ringe=None):
-    """f(a,b)->Punkte; A,B Gitterlinien; gebiet shapely in (a,b). Rueckgabe Liste (P,N,F,Rand[(idx)])"""
+def netz(f, A, B, gebiet=None, rand=0.75, abst=0.42, um=False, nf=None, ha=1.0, hb=1.0, uv=None, ringe=None, punkte=None):
+    """f(a,b)->Punkte; A,B Gitterlinien; gebiet shapely in (a,b); punkte = weitere Netzpunkte (a,b), etwa laengs einer Knicklinie.
+    Rueckgabe Liste (P,N,F,Rand[(idx)])"""
     A = np.asarray(A, float)
     B = np.asarray(B, float)
     ia = np.arange(len(A))
@@ -131,8 +132,15 @@ def netz(f, A, B, gebiet=None, rand=0.75, abst=0.42, um=False, nf=None, ha=1.0, 
         inn = np.stack([gx[m], gy[m]], 1).astype(float)
         d = distance(gi.boundary, shp_points(inn))
         inn = inn[d > abst]
-        if ringe:
-            sp = saumpunkte(f, her, (len(A), len(B)), gi, R, ringe)
+        if ringe or punkte is not None:
+            sp = saumpunkte(f, her, (len(A), len(B)), gi, R, ringe) if ringe else np.zeros((0, 2))
+            if punkte is not None:
+                w = hin(np.asarray(punkte, float))
+                w = w[contains_xy(gi, *w.T)]
+                w = w[distance(gi.boundary, shp_points(w)) > 0.12]
+                if len(sp) and len(w):
+                    sp = sp[cKDTree(w).query(sp)[0] > 0.12]
+                sp = np.r_[sp, w]
             if len(sp):
                 # Gitterpunkte, die einem Saumpunkt zu nahe kommen, und doppelte Saumpunkte entfallen
                 sp = sp[np.unique(np.round(sp / 0.12), axis=0, return_index=True)[1]]
