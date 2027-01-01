@@ -303,8 +303,8 @@ export function sampleSky(cells: Float32Array, n: number): SkyLight[] {
       if (cdf[m]! < t) lo = m + 1;
       else hi = m;
     }
-    const a = (((lo % CW) + ((k * 0.7548776662) % 1)) / CW - 0.5) * 2 * Math.PI;
-    const th = ((Math.floor(lo / CW) + ((k * 0.5698402909) % 1)) / CH / 2) * Math.PI;
+    const a = (((lo % CW) + (((k + 0.5) * 0.7548776662) % 1)) / CW - 0.5) * 2 * Math.PI;
+    const th = ((Math.floor(lo / CW) + (((k + 0.5) * 0.5698402909) % 1)) / CH / 2) * Math.PI;
     const q = Math.cos(th);
     out.push({
       dir: new THREE.Vector3(q * Math.cos(a), -q * Math.sin(a), Math.sin(th)),
